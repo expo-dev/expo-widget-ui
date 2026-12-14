@@ -1,0 +1,18 @@
+{
+  "expo": {
+    "name": "expo-widget-ui Preview",
+    "slug": "expo-widget-ui-preview",
+    "version": "0.0.0",
+    "platforms": [
+      "ios",
+      "web"
+    ],
+    "web": {
+      "bundler": "metro"
+    },
+    "ios": {
+      "bundleIdentifier": "dev.tbxark.expowidgetui.preview",
+      "supportsTablet": true
+    }
+  }
+}

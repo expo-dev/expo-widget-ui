@@ -45,6 +45,10 @@ All notable changes to this package are documented here. The format follows
 - Added web preview support: `SceneView`, `WidgetView`, and `WidgetEditor` render
   in Expo web with a DOM/CSS renderer aligned to the iOS SwiftUI semantics. Web
   remains preview-only; widget hosting and publishing stay iOS/Android.
+- Added `examples/expo-playground` as a standalone Web/iOS scene gallery for
+  visual comparison of layout, typography, gradients, clipping and images.
+- Constrained Web frame content and wrapper sizing so truncated text and
+  percentage-width children stay inside their declared frame.
 
 ## [0.1.0] - 2026-12-14
 

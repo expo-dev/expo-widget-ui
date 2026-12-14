@@ -260,7 +260,13 @@ function planStyles(styles: SceneStyle[] | undefined, ctx: RenderContext): Style
     resizable: false,
     contentMode: 'fit',
   };
-  const push = (layer: CSSProperties) => {
+  const push = (layer: CSSProperties, constrain = true) => {
+    if (constrain) {
+      layer.minWidth = 0;
+      layer.minHeight = 0;
+      if (layer.width === undefined && layer.maxWidth === undefined) layer.maxWidth = '100%';
+      if (layer.height === undefined && layer.maxHeight === undefined) layer.maxHeight = '100%';
+    }
     if (Object.keys(layer).length) plan.layers.push(layer);
   };
   for (const style of styles ?? []) {
@@ -270,17 +276,35 @@ function planStyles(styles: SceneStyle[] | undefined, ctx: RenderContext): Style
         const constrained =
           f.width != null || f.height != null || f.maxWidth != null || f.maxHeight != null;
         if (!constrained) break;
+        const align = frameAlign(f.alignment);
+        const fillWidth = f.maxWidth === 'fill';
+        const fillHeight = f.maxHeight === 'fill';
+        const content: CSSProperties = {
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: fillWidth ? 'stretch' : align.justifyContent,
+          justifyContent: align.alignItems,
+          minWidth: 0,
+          minHeight: 0,
+          boxSizing: 'border-box',
+        };
+        if (fillWidth || f.width != null) content.width = '100%';
+        else if (f.maxWidth != null) content.maxWidth = '100%';
+        if (fillHeight || f.height != null) content.height = '100%';
+        else if (f.maxHeight != null) content.maxHeight = '100%';
+        push(content);
+
         const layer: CSSProperties = {
           display: 'flex',
           flexDirection: 'row',
           boxSizing: 'border-box',
-          ...frameAlign(f.alignment),
+          ...align,
         };
         if (typeof f.width === 'number') {
           layer.width = f.width;
           layer.flexShrink = 0;
         }
-        if (f.maxWidth === 'fill') {
+        if (fillWidth) {
           layer.width = '100%';
           layer.minWidth = 0;
         } else if (typeof f.maxWidth === 'number') {
@@ -291,7 +315,7 @@ function planStyles(styles: SceneStyle[] | undefined, ctx: RenderContext): Style
           layer.height = f.height;
           layer.flexShrink = 0;
         }
-        if (f.maxHeight === 'fill') {
+        if (fillHeight) {
           layer.height = '100%';
           layer.minHeight = 0;
         } else if (typeof f.maxHeight === 'number') {
@@ -299,9 +323,9 @@ function planStyles(styles: SceneStyle[] | undefined, ctx: RenderContext): Style
           layer.minHeight = 0;
         }
         plan.frameIndex = plan.layers.length;
-        plan.fillWidth = f.maxWidth === 'fill';
-        plan.fillHeight = f.maxHeight === 'fill';
-        push(layer);
+        plan.fillWidth = fillWidth;
+        plan.fillHeight = fillHeight;
+        push(layer, false);
         break;
       }
       case 'relativeFrame': {

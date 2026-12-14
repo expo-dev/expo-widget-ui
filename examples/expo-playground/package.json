@@ -1,0 +1,19 @@
+{
+  "name": "expo-widget-ui-preview",
+  "private": true,
+  "version": "0.0.0",
+  "main": "index.ts",
+  "scripts": {
+    "web": "expo start --web",
+    "ios": "expo run:ios"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "~58.0.19",
+    "@expo/ui": "~58.0.30",
+    "expo": "~58.1.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-web": "~0.21.4"
+  }
+}

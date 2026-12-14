@@ -1,5 +1,36 @@
 {
   "extends": "expo/tsconfig.base",
-  "compilerOptions": { "strict": true, "types": ["jest", "node"] },
-  "include": ["index.ts", "packages/**/*", "examples/**/*", "tests/**/*"]
+  "compilerOptions": {
+    "strict": true,
+    "types": [
+      "jest",
+      "node"
+    ],
+    "paths": {
+      "expo-widget-ui": [
+        "./index.ts"
+      ],
+      "expo-widget-ui/json": [
+        "./packages/json/index.ts"
+      ],
+      "expo-widget-ui/core": [
+        "./packages/core/index.ts"
+      ],
+      "expo-widget-ui/scene": [
+        "./packages/core/scene.ts"
+      ],
+      "expo-widget-ui/jsx": [
+        "./packages/core/jsx.ts"
+      ],
+      "expo-widget-ui/compiler": [
+        "./packages/compiler/index.mjs"
+      ]
+    }
+  },
+  "include": [
+    "index.ts",
+    "packages/**/*",
+    "examples/**/*",
+    "tests/**/*"
+  ]
 }

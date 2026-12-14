@@ -1343,6 +1343,22 @@ These are known gaps, not silent behavior:
 
 ## Testing
 
+### Visual preview app
+
+`examples/expo-playground` is a standalone Expo app that renders the same
+320×160 scene gallery with the platform renderer:
+
+```sh
+cd examples/expo-playground
+npm install
+npm run web     # DOM/CSS web preview
+npm run ios     # native SwiftUI preview
+```
+
+The gallery covers layout and line limits, fonts, gradients, clipping, image
+loading, ZStack overlays, progress and dark appearance. Use it to compare Web
+and iOS behavior on the same scenes.
+
 Inside this package:
 
 ```sh
