@@ -42,6 +42,9 @@ All notable changes to this package are documented here. The format follows
   maps variant `when` conditions into the preview environment.
 - The config plugin now supports Kotlin DSL Gradle build files as well as Groovy.
 - Cached widget images are re-hashed once per process before reuse.
+- Added web preview support: `SceneView`, `WidgetView`, and `WidgetEditor` render
+  in Expo web with a DOM/CSS renderer aligned to the iOS SwiftUI semantics. Web
+  remains preview-only; widget hosting and publishing stay iOS/Android.
 
 ## [0.1.0] - 2026-12-14
 

@@ -34,7 +34,8 @@ For AI coding agents, see [AGENTS.md](AGENTS.md) for the short operating contrac
 
 - Expo SDK: **58 only**. Other SDK versions are reported as `unverified` by the
   optional document protocol.
-- Platforms: **iOS 17+**, **Android API 31+ for rounded corners**.
+- Platforms: **iOS 17+**, **Android API 31+ for rounded corners**; **Web
+  preview only** (no web widget hosting or publishing).
 - Peers: `@expo/ui`, `expo`, `expo-widgets`, `expo-file-system`, `react`,
   `react-native`.
 
@@ -814,11 +815,36 @@ import { SceneView } from 'expo-widget-ui';
 ```
 
 - On iOS it uses `Host` from `@expo/ui` with SwiftUI. On Android it uses
-  Jetpack Compose. Unsupported platforms throw.
+  Jetpack Compose. On web it renders a DOM/CSS preview mapped to the iOS
+  SwiftUI semantics. Widgets themselves remain iOS/Android only.
 - `now` drives `Clock` nodes; `Timer` / `RelativeDate` update natively after the
-  first render. Re-render once a minute if you use `Clock`.
+  first render. On web, `Timer` and `RelativeDate` update with small React
+  intervals; re-render once a minute if you use `Clock`.
 - `onAction` receives the scene that produced the action, so trusted templates
   can return a new scene.
+
+### Web preview
+
+`SceneView`, `WidgetView`, and `WidgetEditor` work in Expo web for fast
+development previews. The web renderer maps the scene to DOM/CSS using the iOS
+renderer's layout and modifier semantics, including flex stacks, grid overlays,
+frames, relative frames, padding, backgrounds/gradients, clipping, typography,
+`lineLimit`, opacity, transforms, shadows, borders, progress, shapes, and button
+actions.
+
+Web preview limitations:
+
+- Web does not host or publish widgets; `registerWidget` / `publishScene` /
+  `publishWidget` remain iOS/Android only.
+- Variant and capability checks default to the iOS platform on web.
+- SF Symbols cannot be loaded without native APIs: `Icon` uses `uri`, then
+  `fallback`, then a small built-in glyph map for common symbols; unknown names
+  render empty.
+- Browser security may block `file:` image URIs; use browser-loadable URLs or a
+  custom preview adapter/assets when previewing images on web.
+- Font metrics, shadow blur, gradient foreground fills, `minimumScaleFactor`,
+  and animation modifiers (`symbolEffect`, `contentTransition`) are approximate
+  or ignored in the browser.
 
 ---
 
@@ -1260,14 +1286,17 @@ for anything that needs to tick.
   resize; add it as a build-time dependency only through the companion patch.
 
 Pixel-perfect parity across iOS and Android is a non-goal. Parity between the
-in-app preview and the same platform's desktop widget is the goal.
+in-app preview and the same platform's desktop widget is the goal. The web
+renderer targets iOS SwiftUI semantics as closely as browser CSS allows, for
+development preview only.
 
 ### Not implemented in 0.1.0
 
 These are known gaps, not silent behavior:
 
-- No web renderer. `SceneView` on web throws; use the RN web scene renderer in
-  the host app if needed.
+- No web widget entries or web publishing. Web supports app-side preview only;
+  SF Symbols rely on `uri`/`fallback`/built-in glyphs and `file:` images may need
+  browser-accessible URLs.
 - Scene route has no variants, binding language, editor or capability preflight;
   build the scene for the target family/appearance and republish it.
 - Scene widget entries render statically; stateful desktop taps require the
@@ -1344,6 +1373,7 @@ Coverage includes:
   iOS and Android;
 - JSON validation, limits, unsafe paths, token resolution and action reduction;
 - preview updates, controlled and simulated data, readonly behavior;
+- web preview layout, typography, images, icons, gradients, clipping and actions;
 - variant selection from preview size;
 - preview/widget lowering parity;
 - fixed font sizing;

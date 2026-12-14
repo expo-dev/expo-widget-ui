@@ -7,8 +7,14 @@ Short operating contract for AI coding agents working on or with
 
 One TSX widget layout renders in the app and on iOS/Android home screens.
 `createScene` produces a serializable `WidgetScene`; `SceneView` renders it in
-the app and the code generator inlines the same `renderScene` into the isolated
-Expo Widgets entry. Platform-specific TSX is never written by application code.
+the app (iOS/Android native, DOM/CSS web preview) and the code generator inlines
+the same `renderScene` into the isolated Expo Widgets entry. Platform-specific
+TSX is never written by application code.
+
+Web is preview-only: `SceneView`, `WidgetView`, and `WidgetEditor` render in
+Expo web for development, aligned to iOS SwiftUI semantics. Web does not host or
+publish widgets; icons use `uri`/`fallback`/built-in glyphs and `file:` images
+may need browser-loadable URLs.
 
 ## Import map
 

@@ -2,7 +2,7 @@ import { Host } from '@expo/ui';
 import { ZStack } from '@expo/ui/swift-ui';
 import { background, environment, frame } from '@expo/ui/swift-ui/modifiers';
 import { renderScene } from '../renderer-expo/ios/render';
-import type { SceneViewProps } from './native';
+import type { SceneViewProps } from './types';
 
 /** Render a `WidgetScene` through SwiftUI in the app preview. */
 export function SceneView<A>({

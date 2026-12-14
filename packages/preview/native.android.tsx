@@ -2,7 +2,7 @@ import { background, clip, fillMaxHeight, fillMaxWidth, Shapes } from '@expo/ui/
 import { Box } from '@expo/ui/jetpack-compose';
 import { Host } from '@expo/ui';
 import { renderScene } from '../renderer-expo/android/render';
-import type { SceneViewProps } from './native';
+import type { SceneViewProps } from './types';
 
 /** Render a `WidgetScene` through Jetpack Compose in the app preview. */
 export function SceneView<A>({
