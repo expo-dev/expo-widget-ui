@@ -47,9 +47,22 @@ export function assertJson(value: unknown): void {
 export function validateImageUri(uri: string, options: ValidationOptions = {}) {
   if (typeof uri !== 'string' || /[\s\\\u0000-\u001f]/.test(uri)) throw new Error('Invalid image URI');
   if (/%(?:00|0a|0d|5c)/i.test(uri)) throw new Error('Invalid image URI');
-  if (/^file:\/{3}[^/]/.test(uri) && !decodeURIComponent(uri).split('/').includes('..')) return;
+  if (/^file:\/{3}[^/]/.test(uri)) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(uri);
+    } catch {
+      throw new Error('Invalid image URI');
+    }
+    if (!decoded.split('/').includes('..')) return;
+  }
   if (/^https:\/\//.test(uri)) {
-    const url = new URL(uri);
+    let url: URL;
+    try {
+      url = new URL(uri);
+    } catch {
+      throw new Error('Invalid image URI');
+    }
     if (!url.username && !url.password && options.allowedImageOrigins?.includes(url.origin)) return;
   }
   throw new Error('Image URI not allowed');

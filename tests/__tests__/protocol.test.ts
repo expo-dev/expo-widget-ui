@@ -4,9 +4,12 @@ import {
   diagnose,
   exportDocument,
   importDocument,
+  lowerDocument,
   normalizeDocument,
   reduceAction,
+  resolveToken,
   validateDocument,
+  validateImageUri,
   type WidgetDocument,
   type RenderEnvironment,
 } from '../../packages/core';
@@ -17,6 +20,7 @@ import {
   getPublishedSnapshot,
   publishTimeline,
 } from '../../packages/publisher';
+import { getPublishedSceneSnapshot, publishScene } from '../../packages/publisher/scene';
 
 const doc = importDocument(JSON.stringify(sample));
 const env: RenderEnvironment = { host: 'widget', platform: 'ios', appearance: 'dark' };
@@ -166,6 +170,38 @@ test('publishes icon and custom nodes only when extensions are registered', asyn
     'not registered',
   );
   missing();
+
+  const crowded = registerWidget(
+    'CrowdedTemplate',
+    { updateSnapshot: jest.fn() },
+    {
+      platform: 'android',
+      extensions: {
+        manifest: { weather: { label: 'Weather' } },
+        render(name) {
+          return name === 'weather'
+            ? {
+                type: 'Row',
+                gap: 2,
+                children: Array.from({ length: 6 }, () => ({
+                  type: 'Spacer' as const,
+                })),
+              }
+            : null;
+        },
+      },
+    },
+  );
+  await expect(
+    publishWidget('CrowdedTemplate', {
+      document: {
+        schemaVersion: 1,
+        id: 'crowded',
+        root: { type: 'custom', id: 'weather', component: 'weather' },
+      },
+    }),
+  ).rejects.toThrow('Glance child limit');
+  crowded();
 });
 
 test('navigation is allowlisted and capabilities distinguish host, SDK and OS', () => {
@@ -292,5 +328,153 @@ test('Glance checks real gaps and validates all resize variants before publishin
   ).rejects.toThrow('Glance child limit');
   expect(getPublishedSnapshot('Variants')).toEqual(first);
   expect(updateSnapshot).toHaveBeenCalledTimes(1);
+  unregister();
+});
+
+test('lowers accessibility labels onto content and action wrappers', () => {
+  const document: WidgetDocument = {
+    schemaVersion: 1,
+    id: 'labels',
+    actions: { step: { operation: 'increment', path: 'count' } },
+    root: {
+      type: 'column',
+      id: 'root',
+      children: [
+        { type: 'text', id: 'plain', text: 'Hello', accessibilityLabel: 'Greeting' },
+        {
+          type: 'text',
+          id: 'tap',
+          text: 'Tap',
+          accessibilityLabel: 'Tap action',
+          action: { type: 'dispatch', name: 'step' },
+        },
+        { type: 'custom', id: 'weather', component: 'weather', accessibilityLabel: 'Weather' },
+        { type: 'icon', id: 'icon', name: 'sun', accessibilityLabel: 'Sun' },
+      ],
+    },
+  };
+  const extensions = {
+    render(name: string) {
+      return name === 'weather'
+        ? ({ type: 'Row' as const, children: [{ type: 'Text' as const, text: 'Sunny' }] })
+        : null;
+    },
+  };
+  const scene = lowerDocument(document, {}, env, extensions);
+  expect(scene.elements.plain).toMatchObject({ type: 'Text', accessibilityLabel: 'Greeting' });
+  const button = scene.elements.tap;
+  expect(button).toMatchObject({ type: 'Button', accessibilityLabel: 'Tap action' });
+  if (button?.type !== 'Button') throw new Error('Expected button');
+  const content = scene.elements[button.children[0]];
+  expect(content).toMatchObject({ type: 'Text', text: 'Tap' });
+  expect(content.accessibilityLabel).toBeUndefined();
+  expect(scene.elements.weather).toMatchObject({ type: 'Row', accessibilityLabel: 'Weather' });
+  expect(scene.elements.icon).toMatchObject({ type: 'Icon', accessibilityLabel: 'Sun' });
+});
+
+test('icon fallback resolution is consistent and icon overrides receive resolved props', () => {
+  const icons = { 'heart.fill': '♥' };
+  const builtIn = lowerDocument(
+    {
+      schemaVersion: 1,
+      id: 'icon-builtin',
+      root: { type: 'icon', id: 'icon', name: 'heart.fill', fallback: '*' },
+    },
+    {},
+    env,
+    { icons },
+  );
+  expect(builtIn.elements.icon).toMatchObject({ type: 'Icon', fallback: '♥' });
+
+  const templated = lowerDocument(
+    {
+      schemaVersion: 1,
+      id: 'icon-template',
+      root: { type: 'custom', id: 'custom', component: 'weather' },
+    },
+    {},
+    env,
+    {
+      icons,
+      render() {
+        return {
+          type: 'Icon',
+          name: 'heart.fill',
+          size: 10,
+          color: '#000000',
+          fallback: '*',
+        };
+      },
+    },
+  );
+  expect(templated.elements.custom).toMatchObject({ type: 'Icon', fallback: '♥' });
+
+  let seen: Record<string, unknown> | undefined;
+  const overridden = lowerDocument(
+    {
+      schemaVersion: 1,
+      id: 'icon-override',
+      root: { type: 'icon', id: 'icon', name: 'heart.fill', size: 22 },
+    },
+    {},
+    env,
+    {
+      manifest: { icon: { platforms: ['android'] } },
+      render(name, context) {
+        seen = { component: name, ...context.props };
+        return { type: 'Shape', shape: 'circle' };
+      },
+    },
+  );
+  expect(seen).toMatchObject({ component: 'icon', name: 'heart.fill', size: 22, color: '#000000' });
+  expect(seen?.fallback).toBeUndefined();
+  expect(overridden.elements.icon).toMatchObject({ type: 'Shape', shape: 'circle' });
+});
+
+test('tokens reject unknown groups and malformed values', () => {
+  expect(resolveToken({ colors: { panel: '#000000' } }, '$colors.panel', 'light')).toBe('#000000');
+  expect(resolveToken({ spacing: { gap: 4 } }, '$spacing.gap', 'light')).toBe(4);
+  expect(() => resolveToken({}, '$__proto__.x' as never, 'light')).toThrow('Unknown token');
+  expect(() =>
+    resolveToken({ colors: { panel: { light: '#000000' } } } as never, '$colors.panel', 'dark'),
+  ).toThrow('Invalid token');
+  expect(() => validateImageUri('file:///%')).toThrow('Invalid image URI');
+  expect(() => validateImageUri('file:///../secret.png')).toThrow('Image URI not allowed');
+  expect(() => validateImageUri('file:///ok.png')).not.toThrow();
+});
+
+test('unknown SDKs mark every capability unverified and reject prototype manifest keys', () => {
+  const android = { ...env, platform: 'android' as const };
+  const unknown = capabilities({ ...android, sdkVersion: 59 });
+  expect(Object.values(unknown.components).every((level) => level === 'unverified')).toBe(true);
+  expect(Object.values(unknown.properties).every((level) => level === 'unverified')).toBe(true);
+  expect(capabilities({ ...android, osVersion: Number.NaN }).properties.radius).toBe('unsupported');
+
+  const custom: WidgetDocument = {
+    schemaVersion: 1,
+    id: 'proto-custom',
+    root: { type: 'custom', id: 'custom', component: 'constructor' },
+  };
+  expect(diagnose(custom, capabilities(android), { manifest: {} })).toEqual([
+    expect.stringContaining('is not registered'),
+  ]);
+});
+
+test('scene and document snapshots stay isolated on a shared kind channel', async () => {
+  const host = { updateSnapshot: jest.fn() };
+  const unregister = registerWidget('MixedSnapshots', host, { platform: 'ios' });
+  const scene = {
+    version: 1 as const,
+    background: '#00000000',
+    root: 'root',
+    elements: { root: { type: 'Divider' as const } },
+  };
+  const sceneSnapshot = await publishScene('MixedSnapshots', { scene });
+  expect(getPublishedSceneSnapshot('MixedSnapshots')).toEqual(sceneSnapshot);
+  expect(getPublishedSnapshot('MixedSnapshots')).toBeUndefined();
+  const documentSnapshot = await publishWidget('MixedSnapshots', { document: doc });
+  expect(documentSnapshot.revision).toBe(2);
+  expect(getPublishedSnapshot('MixedSnapshots')).toEqual(documentSnapshot);
+  expect(getPublishedSceneSnapshot('MixedSnapshots')).toEqual(sceneSnapshot);
   unregister();
 });

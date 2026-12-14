@@ -93,6 +93,7 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
           const paint = style[1];
           const shape = style[2];
           if (shape?.type === 'capsule') return background(paint, shapes.capsule());
+          if (shape?.type === 'circle') return background(paint, shapes.circle());
           if (shape?.type === 'roundedRectangle') {
             return background(paint, shapes.roundedRectangle({ cornerRadius: shape.cornerRadius ?? 0 }));
           }

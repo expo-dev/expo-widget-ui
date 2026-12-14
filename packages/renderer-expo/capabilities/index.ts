@@ -24,10 +24,12 @@ export function capabilities(environment: RenderEnvironment): CapabilityMatrix {
   const { host, platform, sdkVersion = 58, osVersion } = environment;
   const android = platform === 'android';
   const glance = android && host === 'widget';
+  const version = typeof osVersion === 'number' && Number.isFinite(osVersion) ? osVersion : undefined;
   const unknown = platform === 'harmony' || sdkVersion !== 58;
-  const native = unknown ? 'unverified' : 'native';
-  const interactive = !android && host === 'widget' && (osVersion ?? 17) < 17 ? 'unsupported' : native;
-  return {
+  const native: SupportLevel = unknown ? 'unverified' : 'native';
+  const interactive: SupportLevel =
+    !android && host === 'widget' && (version ?? 17) < 17 ? 'unsupported' : native;
+  const matrix: CapabilityMatrix = {
     environment: { ...environment, sdkVersion },
     components: {
       row: native,
@@ -48,7 +50,7 @@ export function capabilities(environment: RenderEnvironment): CapabilityMatrix {
       padding: native,
       gap: android ? 'emulated' : native,
       alignment: native,
-      radius: glance && (osVersion ?? 0) < 31 ? 'unsupported' : native,
+      radius: glance && (version ?? 0) < 31 ? 'unsupported' : native,
       background: native,
       fontSize: native,
       fontWeight: glance ? 'emulated' : native,
@@ -61,6 +63,15 @@ export function capabilities(environment: RenderEnvironment): CapabilityMatrix {
       navigate: glance ? 'unsupported' : native,
     },
   };
+  if (unknown) {
+    for (const key of Object.keys(matrix.components) as WidgetNode['type'][]) {
+      matrix.components[key] = 'unverified';
+    }
+    for (const key of Object.keys(matrix.properties)) {
+      matrix.properties[key] = 'unverified';
+    }
+  }
+  return matrix;
 }
 
 export function diagnose(
@@ -75,14 +86,20 @@ export function diagnose(
     if (level !== 'native' && level !== 'emulated')
       issues.push(id + ': ' + name + ' ' + (level ?? 'unknown'));
   }
+  function manifestEntry(component: string) {
+    const manifest = options.manifest;
+    return manifest && Object.hasOwn(manifest, component) ? manifest[component] : undefined;
+  }
   function supported(manifest: CustomComponentManifestMap[string]) {
     if (unknown) return false;
     if (manifest.platforms && !manifest.platforms.includes(platform)) return false;
-    return (manifest.support?.[platform] ?? 'native') === 'native' ||
-      manifest.support?.[platform] === 'emulated';
+    return (
+      (manifest.support?.[platform] ?? 'native') === 'native' ||
+      manifest.support?.[platform] === 'emulated'
+    );
   }
   function custom(id: string, component: string) {
-    const manifest = options.manifest?.[component];
+    const manifest = manifestEntry(component);
     if (!manifest) {
       issues.push(id + ': custom component ' + component + ' is not registered');
       return;
@@ -95,12 +112,17 @@ export function diagnose(
   function icon(id: string, node: Extract<WidgetNode, { type: 'icon' }>) {
     check(id, node.type, matrix.components.icon);
     if (platform !== 'android' || matrix.environment.host !== 'widget') return;
-    const glyph = options.icons?.[node.name];
+    const glyph = options.icons && Object.hasOwn(options.icons, node.name)
+      ? options.icons[node.name]
+      : undefined;
     if (node.uri || node.fallback || (typeof glyph === 'string' && glyph.length > 0)) return;
-    const override = options.manifest?.icon;
+    const override = manifestEntry('icon');
     if (override && supported(override)) return;
     issues.push(
-      id + ': icon ' + node.name + ' cannot resolve on Android; add uri, fallback, an icons map, or an icon component',
+      id +
+        ': icon ' +
+        node.name +
+        ' cannot resolve on Android; add uri, fallback, an icons map, or an icon component',
     );
   }
   function visit(node: WidgetNode) {

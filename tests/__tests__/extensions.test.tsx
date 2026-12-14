@@ -173,6 +173,7 @@ export function renderCustom(_name: string, context: CustomComponentContext): Cu
     expect(entry).toContain('const { createTemplate, Scene } = (() => {');
     expect(entry).toContain('function createTemplate(');
     expect(entry).toContain('const Scene = {');
+    expect(entry).toContain('const { renderCustom, icons } = (() => {');
     expect(entry).toContain('const extensions: WidgetExtensions = { render: renderCustom, icons: icons };');
     expect(entry).toContain('function renderCustom(');
     expect(entry).toContain('createTemplate(');
@@ -211,6 +212,21 @@ export function renderCustom() { return Scene ? null : Text; }
     );
     expect(unsafe.status).toBe(1);
     expect(unsafe.stderr).toContain('use Scene.Text');
+
+    const unexported = join(dir, 'unexported.tsx');
+    writeFileSync(
+      unexported,
+      `const icons = {};
+function renderCustom() { return null; }
+`,
+    );
+    const notExported = spawnSync(
+      process.execPath,
+      [join(root, 'packages/compiler/cli.mjs'), 'CustomWidget', 'ios', join(dir, 'Unexported.ios.tsx'), '--document', '--extensions', unexported],
+      { cwd: root, encoding: 'utf8' },
+    );
+    expect(notExported.status).toBe(1);
+    expect(notExported.stderr).toContain('must be exported');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

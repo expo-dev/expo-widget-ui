@@ -2,7 +2,7 @@ import { Children, Fragment, isValidElement, type ReactNode } from 'react';
 
 import type { WidgetAction } from '../protocol/actions';
 import type { ElementProps } from './template';
-import type { SceneNode, WidgetScene, WidgetSpec } from './scene';
+import type { SceneNode, WidgetScene } from './scene';
 
 export * from './template';
 
@@ -26,26 +26,30 @@ export function createScene<A extends object = WidgetAction>(
   body: ReactNode,
   options: { background?: string } = {},
 ): WidgetScene<A> {
-  return createSpec<A>(options.background ?? '#00000000', body);
-}
-
-/**
- * Build a `WidgetSpec` scene with the background passed positionally.
- *
- * Prefer {@link createScene}; `createSpec` remains available for callers that
- * already pass an explicit background string.
- *
- * @example
- * ```tsx
- * const scene = createSpec('#FFFFFF', <Scene.Text>Hello</Scene.Text>);
- * ```
- */
-export function createSpec<A extends object = object>(
-  background: string,
-  body: ReactNode,
-): WidgetSpec<A> {
   const elements: Record<string, SceneNode<A>> = {};
   let nextId = 0;
+  let nextPressable = 0;
+
+  function textContent(children: ReactNode): string {
+    return Children.toArray(children)
+      .map((child) => {
+        if (typeof child === 'string') return child;
+        if (typeof child === 'number') return String(child);
+        if (isValidElement<ElementProps>(child) && child.type === Fragment)
+          return textContent(child.props.children);
+        throw new Error('Unsupported child inside widget Text');
+      })
+      .join('');
+  }
+
+  function nameOf(type: unknown): string {
+    if (typeof type === 'function') {
+      const fn = type as { displayName?: string; name?: string };
+      return fn.displayName || fn.name || 'anonymous';
+    }
+    if (typeof type === 'string') return type;
+    return String(type);
+  }
 
   function visit(children: ReactNode): string[] {
     return Children.toArray(children).flatMap((child) => {
@@ -57,9 +61,24 @@ export function createSpec<A extends object = object>(
             ? [add({ type: 'Text', text: String(child) })]
             : [];
       }
+      if (child.type === Fragment) return visit(child.props.children);
       const { props } = child;
-      if (child.type === Fragment) return visit(props.children);
-      const kind = (child.type as { kind?: string }).kind;
+      const type = child.type as { kind?: string } | ((input: ElementProps) => ReactNode);
+      const kind =
+        typeof type === 'object' || typeof type === 'function'
+          ? (type as { kind?: string }).kind
+          : undefined;
+      if (!kind) {
+        if (typeof type === 'function') {
+          const component = type as ((input: ElementProps) => ReactNode) & {
+            prototype?: { isReactComponent?: unknown };
+          };
+          if (component.prototype?.isReactComponent)
+            throw new Error('Class components are not supported in widget scenes');
+          return visit(component(props));
+        }
+        throw new Error('Unknown widget scene element: ' + nameOf(type));
+      }
       const styles = props.modifiers?.length ? { styles: props.modifiers } : {};
       switch (kind) {
         case 'Row':
@@ -81,8 +100,7 @@ export function createSpec<A extends object = object>(
                 ? { type: 'Clock', ...styles }
                 : {
                     type: 'Text',
-                    text: Children.toArray(props.children).join(''),
-                    ...(props.role === undefined ? {} : { role: props.role }),
+                    text: textContent(props.children),
                     ...styles,
                   },
             ),
@@ -117,7 +135,7 @@ export function createSpec<A extends object = object>(
             }),
           ];
         case 'Pressable': {
-          const target = 'pressable-' + nextId;
+          const target = 'pressable-' + nextPressable++;
           const childIds = visit(props.children);
           return [
             add({
@@ -139,14 +157,11 @@ export function createSpec<A extends object = object>(
                     size: props.size ?? 16,
                     color: props.color ?? '#000000',
                     ...(props.fallback === undefined ? {} : { fallback: props.fallback }),
-                    ...(props.role === undefined ? {} : { role: props.role }),
                     ...styles,
                   }
                 : {
                     type: 'Image',
                     uri: props.uiImage ?? '',
-                    ...(props.bind === undefined ? {} : { bind: props.bind }),
-                    ...(props.role === undefined ? {} : { role: props.role }),
                     ...styles,
                   },
             ),
@@ -160,13 +175,14 @@ export function createSpec<A extends object = object>(
               color: props.color ?? '#000000',
               ...(props.fallback === undefined ? {} : { fallback: props.fallback }),
               ...(props.uri === undefined ? {} : { uri: props.uri }),
-              ...(props.role === undefined ? {} : { role: props.role }),
               ...styles,
             }),
           ];
         case 'Circle':
         case 'Rectangle':
-          return [add({ type: 'Shape', shape: kind === 'Circle' ? 'circle' : 'rectangle', ...styles })];
+          return [
+            add({ type: 'Shape', shape: kind === 'Circle' ? 'circle' : 'rectangle', ...styles }),
+          ];
         case 'Spacer':
           return [
             add({
@@ -200,5 +216,5 @@ export function createSpec<A extends object = object>(
 
   const children = visit(body);
   const root = children.length === 1 ? children[0] : add({ type: 'Box', children });
-  return { version: 1, background, root, elements };
+  return { version: 1, background: options.background ?? '#00000000', root, elements };
 }

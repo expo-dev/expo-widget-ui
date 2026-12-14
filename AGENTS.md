@@ -18,6 +18,7 @@ Expo Widgets entry. Platform-specific TSX is never written by application code.
 | JSON documents, `WidgetView`, editor, `publishWidget` | `expo-widget-ui/json` |
 | Scene types | `expo-widget-ui/scene` |
 | Scene elements/helpers, `createScene`, `createTemplate`, `Scene` | `expo-widget-ui/jsx` |
+| Protocol types, lowering, validation, capabilities | `expo-widget-ui/core` |
 | Widget entry generator | `expo-widget-ui/compiler` |
 
 Never import `WidgetView`, `WidgetEditor`, `publishWidget` or `WidgetDocument`
@@ -60,6 +61,7 @@ Rules:
   PNG/JPEG/WebP; remote HTTPS needs a `cacheImage` callback.
 - Use `Scene.*` elements and helpers. Importing individual scene elements is
   supported from `expo-widget-ui/jsx`, but the namespace avoids collisions.
+- Pure function components (without hooks) may wrap scene elements.
 
 ## JSON route (optional)
 
@@ -82,8 +84,8 @@ visual editing, or JSON custom nodes.
   `expo-widget-ui Kind ios|android output.tsx --document`
 - Generated files are artifacts. Never edit them manually; regenerate them.
 - Use `--check` in CI to detect stale files.
-- Extensions are inlined. Extension modules may use type-only imports from
-  `expo-widget-ui/core` / `scene`, plus exactly
+- Extensions are inlined. Extension modules must export `renderCustom` and may
+  use type-only imports from `expo-widget-ui/core` / `scene`, plus exactly
   `{ createTemplate, Scene }` from `expo-widget-ui/jsx`. Aliases and other
   runtime imports are rejected.
 

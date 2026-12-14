@@ -79,14 +79,22 @@ export function loadExtension(url) {
       continue;
     }
     if (ts.isFunctionDeclaration(statement) && statement.name) {
-      if (statement.name.text === 'renderCustom') hasRender = true;
+      if (statement.name.text === 'renderCustom') {
+        if (!statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword))
+          throw new Error('Extension renderCustom must be exported');
+        hasRender = true;
+      }
       statements.push(statement.getText(file).replace(/^export\s+/, ''));
       continue;
     }
     if (ts.isVariableStatement(statement)) {
+      const exported = statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
       for (const declaration of statement.declarationList.declarations) {
         if (!ts.isIdentifier(declaration.name)) continue;
-        if (declaration.name.text === 'renderCustom') hasRender = true;
+        if (declaration.name.text === 'renderCustom') {
+          if (!exported) throw new Error('Extension renderCustom must be exported');
+          hasRender = true;
+        }
         if (declaration.name.text === 'icons') hasIcons = true;
       }
       statements.push(statement.getText(file).replace(/^export\s+/, ''));
@@ -164,6 +172,21 @@ function checkIcons(value) {
   return value;
 }
 
+function rendererEntry(platform, extraModifiers = []) {
+  const url = new URL('../renderer-expo/' + platform + '/render.tsx', import.meta.url);
+  const renderer = source(url);
+  const additions = ['containerBackground', ...extraModifiers];
+  const imports = renderer.statements
+    .filter((s) => ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly)
+    .map((s) => {
+      const declaration = s.getText(renderer);
+      if (s.moduleSpecifier.text !== '@expo/ui/swift-ui/modifiers') return declaration;
+      return declaration.replace('{', '{ ' + additions.join(', ') + ',');
+    })
+    .join('\n');
+  return { url, imports };
+}
+
 // Trusted build-time extensions can provide their own props/selection/reducer.
 // No strings from a WidgetDocument are ever spliced into source code.
 /**
@@ -178,22 +201,12 @@ export function generateEntry({ kind, platform, custom, extension, icons }) {
     throw new Error('Invalid widget target');
   const ios = platform === 'ios';
   const generic = !custom;
+  if (!generic && (extension || icons !== undefined))
+    throw new Error('Custom entries do not accept extension or icons');
   if (generic && extension && !Array.isArray(extension.statements))
     throw new Error('Pass loadExtension(url) as extension');
   if (icons !== undefined) checkIcons(icons);
-  const url = new URL('../renderer-expo/' + platform + '/render.tsx', import.meta.url);
-  const renderer = source(url);
-  const imports = renderer.statements
-    .filter((s) => ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly)
-    .map((s) => {
-      const declaration = s.getText(renderer);
-      if (s.moduleSpecifier.text !== '@expo/ui/swift-ui/modifiers') return declaration;
-      return declaration.replace(
-        '{',
-        custom ? '{ containerBackground, widgetURL,' : '{ containerBackground,',
-      );
-    })
-    .join('\n');
+  const { url, imports } = rendererEntry(platform, custom ? ['widgetURL'] : []);
   const core = {
     binding: ['pathParts', 'lookup', 'interpolate'],
     tokens: ['resolveToken'],
@@ -206,6 +219,12 @@ export function generateEntry({ kind, platform, custom, extension, icons }) {
   const runtimeBlock = templateRuntime
     ? `const { ${extension.jsxImports.join(', ')} } = (() => {\n${templateRuntime.statements.join('\n')}\n  return { createTemplate, Scene };\n})();`
     : undefined;
+  // Keep extension helpers isolated so they cannot shadow or be shadowed by
+  // the inlined core/renderer functions.
+  const extensionNames = extension?.hasIcons ? ['renderCustom', 'icons'] : ['renderCustom'];
+  const extensionBlock = extension
+    ? `const { ${extensionNames.join(', ')} } = (() => {\n${extension.statements.join('\n')}\n  return { ${extensionNames.join(', ')} };\n})();`
+    : undefined;
   const functions = custom
     ? custom.functions
     : [
@@ -213,7 +232,7 @@ export function generateEntry({ kind, platform, custom, extension, icons }) {
           names.map((name) => inlineFunction(new URL('../core/' + file + '.ts', import.meta.url), name)),
         ),
         ...(runtimeBlock ? [runtimeBlock] : []),
-        ...(extension?.statements ?? []),
+        ...(extensionBlock ? [extensionBlock] : []),
       ];
   const code = [inlineFunction(url, 'renderScene'), ...functions]
     .join('\n\n')
@@ -329,16 +348,7 @@ export function generateSceneEntry({ kind, platform }) {
   if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(kind) || !['ios', 'android'].includes(platform))
     throw new Error('Invalid widget target');
   const ios = platform === 'ios';
-  const url = new URL('../renderer-expo/' + platform + '/render.tsx', import.meta.url);
-  const renderer = source(url);
-  const imports = renderer.statements
-    .filter((s) => ts.isImportDeclaration(s) && !s.importClause?.isTypeOnly)
-    .map((s) => {
-      const declaration = s.getText(renderer);
-      if (s.moduleSpecifier.text !== '@expo/ui/swift-ui/modifiers') return declaration;
-      return declaration.replace('{', '{ containerBackground,');
-    })
-    .join('\n');
+  const { url, imports } = rendererEntry(platform);
   const code = inlineFunction(url, 'renderScene')
     .split('\n')
     .map((line) => (line ? '  ' + line : ''))
@@ -389,24 +399,28 @@ export default createWidget<Props, Configuration>('${kind}', WidgetLayout);
 `;
 }
 
-/** Write a scene entry. With `check`, throw when the existing file is stale. */
-export function writeSceneEntry(output, options, check = false) {
-  const source = generateSceneEntry(options);
+function writeGenerated(output, source, check) {
   const file = output instanceof URL ? fileURLToPath(output) : String(output);
   if (!check) {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, source);
-  } else if (readFileSync(file, 'utf8') !== source)
-    throw new Error(file + ' is stale. Regenerate widget entries.');
+    return;
+  }
+  let current;
+  try {
+    current = readFileSync(file, 'utf8');
+  } catch {
+    throw new Error(file + ' is missing. Generate widget entries.');
+  }
+  if (current !== source) throw new Error(file + ' is stale. Regenerate widget entries.');
 }
 
-/** Write a JSON/custom entry. With `check`, throw when the file is stale. */
+/** Write a scene entry. With `check`, throw when the existing file is stale. */
+export function writeSceneEntry(output, options, check = false) {
+  writeGenerated(output, generateSceneEntry(options), check);
+}
+
+/** Write a JSON/custom entry. With `check`, throw when the existing file is stale. */
 export function writeEntry(output, options, check = false) {
-  const source = generateEntry(options);
-  const file = output instanceof URL ? fileURLToPath(output) : String(output);
-  if (!check) {
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, source);
-  } else if (readFileSync(file, 'utf8') !== source)
-    throw new Error(file + ' is stale. Regenerate widget entries.');
+  writeGenerated(output, generateEntry(options), check);
 }

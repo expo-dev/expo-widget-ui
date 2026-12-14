@@ -103,8 +103,8 @@ export type SceneNode<A> = {
       gap?: number;
       children: string[];
     }
-  | { type: 'Text'; text: string; role?: string }
-  | { type: 'Image'; uri: string; bind?: string }
+  | { type: 'Text'; text: string }
+  | { type: 'Image'; uri: string }
   | {
       type: 'Icon';
       name: string;
@@ -112,7 +112,6 @@ export type SceneNode<A> = {
       color: string;
       fallback?: string;
       uri?: string;
-      role?: string;
     }
   | { type: 'Shape'; shape: 'circle' | 'rectangle' }
   | { type: 'Spacer'; minLength?: number }
@@ -143,8 +142,8 @@ export type CustomSceneTemplate<A = WidgetAction> = SceneTemplateBase<A> &
         gap?: number;
         children: CustomSceneTemplate<A>[];
       }
-    | { type: 'Text'; text: string; role?: string }
-    | { type: 'Image'; uri: string; bind?: string }
+    | { type: 'Text'; text: string }
+    | { type: 'Image'; uri: string }
     | {
         type: 'Icon';
         name: string;
@@ -152,7 +151,6 @@ export type CustomSceneTemplate<A = WidgetAction> = SceneTemplateBase<A> &
         color: string;
         fallback?: string;
         uri?: string;
-        role?: string;
       }
     | { type: 'Shape'; shape: 'circle' | 'rectangle' }
     | { type: 'Spacer'; minLength?: number }

@@ -89,6 +89,7 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
           const paint = style[1];
           const shape = style[2];
           if (shape?.type === 'capsule') return background(paint, shapes.capsule());
+          if (shape?.type === 'circle') return background(paint, shapes.circle());
           if (shape?.type === 'roundedRectangle') {
             return background(paint, shapes.roundedRectangle({ cornerRadius: shape.cornerRadius ?? 0 }));
           }
@@ -356,10 +357,28 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
     const parts = input.slice(1).split('.');
     if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error('Invalid token ' + input);
     const [group, key] = parts;
-    const entries = tokens?.[group as keyof DesignTokens];
+    if (group !== 'colors' && group !== 'spacing' && group !== 'radius') {
+      throw new Error('Unknown token ' + input);
+    }
+    const entries = tokens?.[group];
     if (!entries || !Object.hasOwn(entries, key)) throw new Error('Unknown token ' + input);
     const value = entries[key];
-    return typeof value === 'object' ? value[appearance] : value;
+    if (group === 'colors') {
+      if (typeof value === 'string') return value;
+      if (
+        value &&
+        typeof value === 'object' &&
+        typeof value.light === 'string' &&
+        typeof value.dark === 'string'
+      ) {
+        return value[appearance];
+      }
+      throw new Error('Invalid token ' + input);
+    }
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      throw new Error('Invalid token ' + input);
+    }
+    return value;
   }
 
   function familyForSize(size?: { width: number; height: number }) {
@@ -381,27 +400,32 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
     );
   }
 
-  function commonStyles(style: WidgetNode['style'], resolve: (value: string | number) => string | number): SceneStyle[] {
+  function commonStyles(
+    style: WidgetNode['style'],
+    resolve: (value: string | number) => string | number,
+  ): SceneStyle[] {
     const styles: SceneStyle[] = [];
     if (!style) return styles;
     if (style.padding !== undefined) {
       styles.push([
         'padding',
         typeof style.padding === 'object'
-          ? Object.fromEntries(Object.entries(style.padding).map(([key, value]) => [key, Number(resolve(value))]))
+          ? Object.fromEntries(
+              Object.entries(style.padding).map(([key, value]) => [key, Number(resolve(value))]),
+            )
           : { all: Number(resolve(style.padding)) },
       ]);
     }
-    const fixed: { width?: number; height?: number } = {};
-    const flexible: { maxWidth?: 'fill'; maxHeight?: 'fill' } = {};
-    if (typeof style.width === 'number') fixed.width = style.width;
-    if (typeof style.height === 'number') fixed.height = style.height;
-    if (style.width === 'fill') flexible.maxWidth = 'fill';
-    if (style.height === 'fill') flexible.maxHeight = 'fill';
-    if (Object.keys(fixed).length) styles.push(['frame', fixed]);
-    if (Object.keys(flexible).length) styles.push(['frame', flexible]);
+    const frame: { width?: number; height?: number; maxWidth?: 'fill'; maxHeight?: 'fill' } = {};
+    if (typeof style.width === 'number') frame.width = style.width;
+    if (typeof style.height === 'number') frame.height = style.height;
+    if (style.width === 'fill') frame.maxWidth = 'fill';
+    if (style.height === 'fill') frame.maxHeight = 'fill';
+    if (Object.keys(frame).length) styles.push(['frame', frame]);
     if (style.background) styles.push(['background', String(resolve(style.background))]);
-    if (style.radius !== undefined) styles.push(['clip', 'roundedRectangle', Number(resolve(style.radius))]);
+    if (style.radius !== undefined) {
+      styles.push(['clip', 'roundedRectangle', Number(resolve(style.radius))]);
+    }
     return styles;
   }
 
@@ -417,21 +441,43 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
     let templateIndex = 0;
     const templateId = (prefix: string) => prefix + ':' + templateIndex++;
 
-    function emit(id: string, item: SceneNode<WidgetAction>, action: WidgetAction | undefined) {
+    function iconFallback(name: string, fallback?: string) {
+      const icons = extensions?.icons;
+      const mapped = icons && Object.hasOwn(icons, name) ? icons[name] : undefined;
+      return typeof mapped === 'string' && mapped.length > 0 ? mapped : fallback;
+    }
+
+    function actionButton(
+      id: string,
+      action: WidgetAction,
+      children: string[],
+      label?: string,
+    ): SceneNode<WidgetAction> {
+      return {
+        type: 'Button',
+        target: id,
+        action,
+        children,
+        styles: [['buttonStyle', 'plain']],
+        ...(label === undefined ? {} : { accessibilityLabel: label }),
+        ...(action.type === 'navigate' && env.host === 'widget' ? { destination: action.url } : {}),
+      };
+    }
+
+    function emit(
+      id: string,
+      item: SceneNode<WidgetAction>,
+      action: WidgetAction | undefined,
+      label?: string,
+    ) {
       if (!action) {
+        if (label !== undefined) item.accessibilityLabel = label;
         elements[id] = item;
         return id;
       }
       const content = id + ':content';
       elements[content] = item;
-      elements[id] = {
-        type: 'Button',
-        target: id,
-        action,
-        children: [content],
-        styles: [['buttonStyle', 'plain']],
-        ...(action.type === 'navigate' && env.host === 'widget' ? { destination: action.url } : {}),
-      };
+      elements[id] = actionButton(id, action, [content], label);
       return id;
     }
 
@@ -439,6 +485,7 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
       node: CustomSceneTemplate<WidgetAction>,
       id: string,
       extra: SceneStyle[],
+      label?: string,
     ): string {
       let item: SceneNode<WidgetAction>;
       switch (node.type) {
@@ -453,19 +500,13 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
           };
           break;
         case 'Text':
-          item = { type: 'Text', text: node.text, ...(node.role === undefined ? {} : { role: node.role }) };
+          item = { type: 'Text', text: node.text };
           break;
         case 'Image':
-          item = {
-            type: 'Image',
-            uri: node.uri,
-            ...(node.bind === undefined ? {} : { bind: node.bind }),
-          };
+          item = { type: 'Image', uri: node.uri };
           break;
         case 'Icon': {
-          const mapped = extensions?.icons?.[node.name];
-          const fallback =
-            node.fallback ?? (typeof mapped === 'string' && mapped.length > 0 ? mapped : undefined);
+          const fallback = iconFallback(node.name, node.fallback);
           item = {
             type: 'Icon',
             name: node.name,
@@ -473,7 +514,6 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
             color: node.color,
             ...(fallback === undefined ? {} : { fallback }),
             ...(node.uri === undefined ? {} : { uri: node.uri }),
-            ...(node.role === undefined ? {} : { role: node.role }),
           };
           break;
         }
@@ -516,12 +556,11 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
           break;
       }
       item.styles = [...(node.styles ?? []), ...extra];
-      if (node.accessibilityLabel) item.accessibilityLabel = node.accessibilityLabel;
-      return emit(id, item, node.action);
+      return emit(id, item, node.action, label ?? node.accessibilityLabel);
     }
 
     function visit(node: WidgetNode): string[] {
-      const { id, style: s, action } = node;
+      const { id, style: s, action, accessibilityLabel } = node;
       if (node.visibleWhen && lookup(data, node.visibleWhen) !== true) return [];
       const styles = commonStyles(s, resolve);
       const align = s?.alignment ?? 'center';
@@ -542,6 +581,7 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
                 styles,
               },
               action,
+              accessibilityLabel,
             ),
           ];
         case 'text':
@@ -563,19 +603,19 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
             ['lines', s?.maxLines ?? 1],
           );
           if (s?.color) styles.splice(1, 0, ['fill', String(resolve(s.color))]);
-          return [emit(id, { type: 'Text', text, styles }, action)];
+          return [emit(id, { type: 'Text', text, styles }, action, accessibilityLabel)];
         }
         case 'image':
           styles.unshift(['resizable'], ['fit', { contentMode: node.fit ?? 'fit' }], ['crop']);
-          return [emit(id, { type: 'Image', uri: node.uri, styles }, action)];
+          return [emit(id, { type: 'Image', uri: node.uri, styles }, action, accessibilityLabel)];
         case 'icon': {
-          const mapped = extensions?.icons?.[node.name];
-          const fallback =
-            (typeof mapped === 'string' && mapped.length > 0 ? mapped : undefined) ?? node.fallback;
+          const fallback = iconFallback(node.name, node.fallback);
+          const size = node.size ?? 16;
+          const color = String(resolve(node.color ?? '#000000'));
           const props: JsonObject = {
             name: node.name,
-            ...(node.size === undefined ? {} : { size: node.size }),
-            ...(node.color === undefined ? {} : { color: String(resolve(node.color)) }),
+            size,
+            color,
             ...(fallback === undefined ? {} : { fallback }),
             ...(node.uri === undefined ? {} : { uri: node.uri }),
           };
@@ -588,17 +628,10 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
                 environment: env,
               });
           if (override) {
-            const rootId = action ? id + ':content' : id;
+            if (!action) return [lowerTemplate(override, id, styles, accessibilityLabel)];
+            const rootId = id + ':content';
             lowerTemplate(override, rootId, styles);
-            if (!action) return [rootId];
-            elements[id] = {
-              type: 'Button',
-              target: id,
-              action,
-              children: [rootId],
-              styles: [['buttonStyle', 'plain']],
-              ...(action.type === 'navigate' && env.host === 'widget' ? { destination: action.url } : {}),
-            };
+            elements[id] = actionButton(id, action, [rootId], accessibilityLabel);
             return [id];
           }
           return [
@@ -607,13 +640,14 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
               {
                 type: 'Icon',
                 name: node.name,
-                size: node.size ?? 16,
-                color: String(resolve(node.color ?? '#000000')),
+                size,
+                color,
                 ...(fallback === undefined ? {} : { fallback }),
                 ...(node.uri === undefined ? {} : { uri: node.uri }),
                 styles,
               },
               action,
+              accessibilityLabel,
             ),
           ];
         }
@@ -630,19 +664,14 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
             environment: env,
           });
           if (!rendered) {
-            return [emit(id, { type: 'Box', children: [], styles }, action)];
+            return [
+              emit(id, { type: 'Box', children: [], styles }, action, accessibilityLabel),
+            ];
           }
-          const rootId = action ? id + ':content' : id;
+          if (!action) return [lowerTemplate(rendered, id, styles, accessibilityLabel)];
+          const rootId = id + ':content';
           lowerTemplate(rendered, rootId, styles);
-          if (!action) return [rootId];
-          elements[id] = {
-            type: 'Button',
-            target: id,
-            action,
-            children: [rootId],
-            styles: [['buttonStyle', 'plain']],
-            ...(action.type === 'navigate' && env.host === 'widget' ? { destination: action.url } : {}),
-          };
+          elements[id] = actionButton(id, action, [rootId], accessibilityLabel);
           return [id];
         }
         case 'progress': {
@@ -652,18 +681,20 @@ function WidgetLayout(props: Props | undefined, host: WidgetEnvironment<Configur
               id,
               {
                 type: 'Progress',
-                value: typeof value === 'number' ? Math.max(0, Math.min(1, value)) : (node.defaultValue ?? 0),
+                value:
+                  typeof value === 'number' ? Math.max(0, Math.min(1, value)) : (node.defaultValue ?? 0),
                 ...(s?.color === undefined ? {} : { color: String(resolve(s.color)) }),
                 styles,
               },
               action,
+              accessibilityLabel,
             ),
           ];
         }
         case 'divider':
-          return [emit(id, { type: 'Divider', styles }, action)];
+          return [emit(id, { type: 'Divider', styles }, action, accessibilityLabel)];
         case 'spacer':
-          return [emit(id, { type: 'Spacer', minLength: 0, styles }, action)];
+          return [emit(id, { type: 'Spacer', minLength: 0, styles }, action, accessibilityLabel)];
         default:
           throw new Error('Unknown node');
       }

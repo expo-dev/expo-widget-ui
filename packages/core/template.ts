@@ -27,8 +27,6 @@ export interface ImageProps extends LayoutProps {
   size?: number;
   color?: string;
   fallback?: string;
-  bind?: string;
-  role?: string;
 }
 export interface IconProps extends LayoutProps {
   name: IconNameInput;
@@ -36,11 +34,9 @@ export interface IconProps extends LayoutProps {
   color?: string;
   fallback?: string;
   uri?: string;
-  role?: string;
 }
 export interface TextProps extends LayoutProps {
   live?: boolean;
-  role?: string;
 }
 export interface TimerProps extends LayoutProps {
   to: string;
@@ -128,14 +124,17 @@ export const contentTransition = style('contentTransition');
 export const buttonStyle = style('buttonStyle');
 export const shapes = {
   capsule: () => ({ type: 'capsule' as const }),
+  circle: () => ({ type: 'circle' as const }),
+  rectangle: () => ({ type: 'rectangle' as const }),
   roundedRectangle: ({ cornerRadius }: { cornerRadius: number }) => ({
     type: 'roundedRectangle' as const,
     cornerRadius,
   }),
 };
 
+type ElementType = { kind?: string } | symbol | string | ((props: ElementProps) => ReactNode);
 type TemplateElement = {
-  type: { kind?: string } | symbol | string;
+  type: ElementType;
   props: ElementProps;
 };
 
@@ -149,10 +148,39 @@ function isElement(value: unknown): value is TemplateElement {
   );
 }
 
+function isFragmentType(type: unknown): boolean {
+  return typeof type === 'symbol' || type === 'react.fragment';
+}
+
+function componentName(type: unknown): string {
+  if (typeof type === 'function') {
+    const fn = type as { displayName?: string; name?: string };
+    return fn.displayName || fn.name || 'anonymous';
+  }
+  if (typeof type === 'string') return type;
+  if (typeof type === 'symbol') return type.description ?? 'Fragment';
+  if (type && typeof type === 'object') {
+    const named = type as { displayName?: string; type?: unknown };
+    if (typeof named.displayName === 'string') return named.displayName;
+    if (named.type !== undefined) return componentName(named.type);
+  }
+  return String(type);
+}
+
 function flattenChildren(children: unknown): unknown[] {
   if (Array.isArray(children)) return children.flatMap(flattenChildren);
   if (children === null || children === undefined || typeof children === 'boolean') return [];
   return [children];
+}
+
+function textContent(children: unknown): string {
+  if (children === null || children === undefined || typeof children === 'boolean') return '';
+  if (typeof children === 'string') return children;
+  if (typeof children === 'number') return String(children);
+  if (Array.isArray(children)) return children.map(textContent).join('');
+  if (isElement(children) && isFragmentType(children.type))
+    return textContent(children.props.children);
+  throw new Error('Unsupported child inside widget Text');
 }
 
 /**
@@ -202,12 +230,22 @@ export function createTemplate(body: ReactNode): CustomSceneTemplate<WidgetActio
       if (typeof child === 'number') return [{ type: 'Text' as const, text: String(child) }];
       if (!isElement(child)) return [];
       const { props } = child;
+      const type = child.type;
       const kind =
-        typeof child.type === 'object' || typeof child.type === 'function'
-          ? (child.type as { kind?: string }).kind
+        typeof type === 'object' || typeof type === 'function'
+          ? (type as { kind?: string }).kind
           : undefined;
       const styles = props.modifiers?.length ? { styles: props.modifiers } : {};
-      if (!kind) return visit(props.children);
+      if (!kind) {
+        if (isFragmentType(type)) return visit(props.children);
+        if (typeof type === 'function') {
+          const component = type as (input: ElementProps) => ReactNode;
+          if ((component as { prototype?: { isReactComponent?: unknown } }).prototype?.isReactComponent)
+            throw new Error('Class components are not supported in widget templates');
+          return visit(component(props));
+        }
+        throw new Error('Unknown widget scene element: ' + componentName(type));
+      }
       switch (kind) {
         case 'Row':
         case 'Column':
@@ -227,8 +265,7 @@ export function createTemplate(body: ReactNode): CustomSceneTemplate<WidgetActio
               ? { type: 'Clock', ...styles }
               : {
                   type: 'Text',
-                  text: flattenChildren(props.children).join(''),
-                  ...(props.role === undefined ? {} : { role: props.role }),
+                  text: textContent(props.children),
                   ...styles,
                 },
           ];
@@ -241,7 +278,6 @@ export function createTemplate(body: ReactNode): CustomSceneTemplate<WidgetActio
               color: props.color ?? '#000000',
               ...(props.fallback === undefined ? {} : { fallback: props.fallback }),
               ...(props.uri === undefined ? {} : { uri: props.uri }),
-              ...(props.role === undefined ? {} : { role: props.role }),
               ...styles,
             },
           ];
@@ -254,14 +290,11 @@ export function createTemplate(body: ReactNode): CustomSceneTemplate<WidgetActio
                   size: props.size ?? 16,
                   color: props.color ?? '#000000',
                   ...(props.fallback === undefined ? {} : { fallback: props.fallback }),
-                  ...(props.role === undefined ? {} : { role: props.role }),
                   ...styles,
                 }
               : {
                   type: 'Image',
                   uri: props.uiImage ?? '',
-                  ...(props.bind === undefined ? {} : { bind: props.bind }),
-                  ...(props.role === undefined ? {} : { role: props.role }),
                   ...styles,
                 },
           ];

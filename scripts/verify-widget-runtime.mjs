@@ -174,7 +174,7 @@ function checkScene(context, layouts, platform) {
     background: '#FFFFFF',
     root: 'root',
     elements: {
-      root: { type: 'Column', children: ['text'], alignment: 'center' },
+      root: { type: 'Column', children: ['text', 'styled', 'frame'], alignment: 'center' },
       text: {
         type: 'Text',
         text: 'Scene OK',
@@ -183,6 +183,24 @@ function checkScene(context, layouts, platform) {
           ['lines', 1],
         ],
       },
+      styled: {
+        type: 'Text',
+        text: 'Styled',
+        styles: [
+          ['font', { size: 12, weight: 'regular' }],
+          ['lines', 1],
+          ['fill', '#FF0000'],
+          ['opacity', 0.5],
+          ['frame', { maxWidth: 100 }],
+        ],
+      },
+      frame: {
+        type: 'Column',
+        alignment: 'center',
+        children: ['frameText'],
+        styles: [['frame', { width: 120, height: 80, alignment: 'topLeading' }]],
+      },
+      frameText: { type: 'Text', text: 'Framed', styles: [['font', { size: 12, weight: 'regular' }], ['lines', 1]] },
     },
   };
   const snapshot = { revision: 1, publishedAt: 1, scene };
@@ -197,6 +215,34 @@ function checkScene(context, layouts, platform) {
     texts(tree).includes('Scene OK'),
     `${platform}: scene entry did not render Scene OK`,
   );
+  const nodes = flatten(tree);
+  const styled = nodes.find((node) => node.props?.text === 'Styled');
+  assert(styled, `${platform}: styled scene text missing`);
+  if (platform === 'android') {
+    assert.equal(styled.props?.color, '#FF000080', 'android: scene opacity was not applied');
+    assert(
+      (styled.props?.modifiers ?? []).some(
+        (modifier) => modifier.$type === 'width' && modifier.width === 100,
+      ),
+      'android: numeric frame maxWidth was not applied',
+    );
+    const frame = nodes.find(
+      (node) =>
+        node.type === 'BoxView' &&
+        (node.props?.modifiers ?? []).some(
+          (modifier) => modifier.$type === 'width' && modifier.width === 120,
+        ),
+    );
+    assert(frame, 'android: frame alignment wrapper missing');
+    assert.equal(frame.props?.contentAlignment, 'topStart', 'android: frame alignment was not applied');
+  } else {
+    const modifiers = styled.props?.modifiers ?? [];
+    assert(
+      modifiers.some((modifier) => modifier.$type === 'opacity')
+        && modifiers.some((modifier) => modifier.$type === 'frame'),
+      'ios: scene opacity/frame modifiers missing',
+    );
+  }
 }
 
 function checkDocument(context, layouts, platform, bundleFile) {

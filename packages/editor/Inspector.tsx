@@ -17,15 +17,21 @@ export function Inspector({ node, apply }: { node: WidgetNode; apply: (json: str
             : undefined;
   const [text, setText] = useState(content);
   const [background, setBackground] = useState(node.style?.background ?? '');
-  const [radius, setRadius] = useState(String(node.style?.radius ?? ''));
+  const [radius, setRadius] = useState(
+    node.style?.radius === undefined ? '' : String(node.style.radius),
+  );
 
   function submit() {
     if (advanced) return apply(value);
     const style: Record<string, unknown> = { ...node.style };
     if (background) style.background = background;
     else delete style.background;
-    if (!radius) delete style.radius;
-    else style.radius = Number.isFinite(Number(radius)) ? Number(radius) : radius;
+    const trimmedRadius = radius.trim();
+    if (!trimmedRadius) delete style.radius;
+    else
+      style.radius = Number.isFinite(Number(trimmedRadius))
+        ? Number(trimmedRadius)
+        : trimmedRadius;
     const key =
       node.type === 'button'
         ? 'label'

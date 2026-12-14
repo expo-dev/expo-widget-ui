@@ -29,7 +29,7 @@ export function renderScene<A>(
   round: typeof cornerRadius = cornerRadius,
 ): JSX.Element | null {
   const seen = new Set<string>();
-  function render(id: string, depth: number, row = false): JSX.Element {
+  function render(id: string, depth: number, row = false, inheritedAlpha = 1): JSX.Element {
     if (depth > 24 || seen.size >= 384 || seen.has(id) || !Object.hasOwn(spec.elements, id)) {
       throw new Error('Invalid widget scene tree');
     }
@@ -42,15 +42,25 @@ export function renderScene<A>(
     let maxLines: number | undefined;
     let textAlign: 'start' | 'center' | 'end' | undefined;
     let crop = false;
-    let alpha = 1;
+    let alpha = inheritedAlpha;
     // SwiftUI frames center their contents by default. Compose size modifiers
     // constrain the child itself, so preserve placement separately.
     let horizontal: 'start' | 'center' | 'end' | undefined;
     let vertical: 'top' | 'center' | 'bottom' | undefined;
+    let frameAlignment: string | undefined;
+    let frameConstrained = false;
+    function applyAlpha(value: string, factor: number) {
+      if (factor >= 1) return value;
+      const color = value.trim();
+      if (!/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color)) return value;
+      const source = color.length === 9 ? parseInt(color.slice(7), 16) : 255;
+      const next = Math.max(0, Math.min(255, Math.round(source * factor)));
+      return color.slice(0, 7) + next.toString(16).padStart(2, '0');
+    }
     function solid(paint: Extract<SceneStyle, ['fill', unknown]>[1]) {
       if (typeof paint === 'string') return paint;
       // A scrim with a transparent stop needs to keep the underlying photo visible.
-      const first = paint.colors[0];
+      const first = paint.colors[0] ?? '#00000000';
       return paint.colors.some((value) => value.endsWith('00') && value.length === 9)
         ? first.slice(0, 7) + '73'
         : first;
@@ -61,21 +71,29 @@ export function renderScene<A>(
       switch (style[0]) {
         case 'frame': {
           const f = style[1];
+          const constrained =
+            f.width != null || f.maxWidth != null || f.height != null || f.maxHeight != null;
+          if (constrained) {
+            frameConstrained = true;
+            if (frameAlignment === undefined && f.alignment !== undefined) frameAlignment = f.alignment;
+          }
           const align = f.alignment?.toLowerCase() ?? 'center';
-          if (f.width != null || f.maxWidth === 'fill') {
+          if (f.width != null || f.maxWidth != null) {
             horizontal = align.includes('leading')
               ? 'start'
               : align.includes('trailing')
                 ? 'end'
                 : 'center';
           }
-          if (f.height != null || f.maxHeight === 'fill') {
+          if (f.height != null || f.maxHeight != null) {
             vertical = align.includes('top') ? 'top' : align.includes('bottom') ? 'bottom' : 'center';
           }
           if (f.width != null) modifiers.push(width(f.width));
           else if (f.maxWidth === 'fill') modifiers.push(fillMaxWidth());
+          else if (typeof f.maxWidth === 'number') modifiers.push(width(f.maxWidth));
           if (f.height != null) modifiers.push(height(f.height));
           else if (f.maxHeight === 'fill') modifiers.push(fillMaxHeight());
+          else if (typeof f.maxHeight === 'number') modifiers.push(height(f.maxHeight));
           break;
         }
         case 'relativeFrame': {
@@ -93,10 +111,20 @@ export function renderScene<A>(
           modifiers.push(padding(p.leading ?? x, p.top ?? y, p.trailing ?? x, p.bottom ?? y));
           break;
         }
-        case 'background':
-          if (style[2]) modifiers.push(round(style[2].cornerRadius ?? 100));
-          modifiers.push(background(solid(style[1])));
+        case 'background': {
+          const shape = style[2];
+          if (shape) {
+            const radius =
+              shape.type === 'rectangle'
+                ? 0
+                : shape.type === 'roundedRectangle'
+                  ? (shape.cornerRadius ?? 0)
+                  : 100;
+            modifiers.push(round(radius));
+          }
+          modifiers.push(background(applyAlpha(solid(style[1]), alpha)));
           break;
+        }
         case 'clip':
           modifiers.push(round(style[2] ?? (style[1] === 'rectangle' ? 0 : 100)));
           break;
@@ -117,13 +145,14 @@ export function renderScene<A>(
         case 'fit':
           crop = style[1].contentMode === 'fill';
           break;
-        case 'opacity':
-          alpha = style[1];
-          break;
       }
     }
+    for (const style of node.styles ?? []) {
+      if (style[0] === 'opacity' && Number.isFinite(style[1])) alpha *= style[1];
+    }
+    alpha = Math.max(0, Math.min(1, alpha));
+    if (alpha <= 0) return <Spacer key={id} modifiers={[width(0), height(0)]} />;
     node.styles?.slice().reverse().forEach(apply);
-    if (!alpha) return <Spacer key={id} modifiers={[width(0), height(0)]} />;
     switch (node.type) {
       case 'Column':
       case 'Row':
@@ -148,14 +177,31 @@ export function renderScene<A>(
               />,
             );
           }
-          children.push(render(child, depth + 1, node.type === 'Row'));
+          children.push(render(child, depth + 1, node.type === 'Row', alpha));
         });
         const a = node.alignment;
-        if (node.type === 'Row')
-          return (
+        const placements = {
+          leading: 'centerStart',
+          trailing: 'centerEnd',
+          top: 'topCenter',
+          bottom: 'bottomCenter',
+          center: 'center',
+          topLeading: 'topStart',
+          topTrailing: 'topEnd',
+          bottomLeading: 'bottomStart',
+          bottomTrailing: 'bottomEnd',
+          firstTextBaseline: 'center',
+          lastTextBaseline: 'center',
+        } as const;
+        const wrapFrame = frameAlignment !== undefined && frameConstrained;
+        const innerKey = wrapFrame ? id + ':inner' : id;
+        const innerModifiers = wrapFrame ? [] : modifiers;
+        let element: JSX.Element;
+        if (node.type === 'Row') {
+          element = (
             <Row
-              key={id}
-              modifiers={modifiers}
+              key={innerKey}
+              modifiers={innerModifiers}
               horizontalArrangement={
                 leading
                   ? trailing
@@ -170,11 +216,11 @@ export function renderScene<A>(
               {children}
             </Row>
           );
-        if (node.type === 'Column')
-          return (
+        } else if (node.type === 'Column') {
+          element = (
             <Column
-              key={id}
-              modifiers={modifiers}
+              key={innerKey}
+              modifiers={innerModifiers}
               verticalArrangement={
                 leading
                   ? trailing
@@ -189,24 +235,27 @@ export function renderScene<A>(
               {children}
             </Column>
           );
-        const placement = (
-          {
-            leading: 'centerStart',
-            trailing: 'centerEnd',
-            top: 'topCenter',
-            bottom: 'bottomCenter',
-            center: 'center',
-            topLeading: 'topStart',
-            topTrailing: 'topEnd',
-            bottomLeading: 'bottomStart',
-            bottomTrailing: 'bottomEnd',
-            firstTextBaseline: 'center',
-            lastTextBaseline: 'center',
-          } as const
-        )[a ?? 'center'];
+        } else {
+          element = (
+            <Box
+              key={innerKey}
+              modifiers={innerModifiers}
+              contentAlignment={placements[a ?? 'center']}
+            >
+              {children}
+            </Box>
+          );
+        }
+        if (!wrapFrame) return element;
         return (
-          <Box key={id} modifiers={modifiers} contentAlignment={placement}>
-            {children}
+          <Box
+            key={id}
+            modifiers={modifiers}
+            contentAlignment={
+              placements[frameAlignment as keyof typeof placements] ?? 'center'
+            }
+          >
+            {element}
           </Box>
         );
       }
@@ -220,7 +269,9 @@ export function renderScene<A>(
             colors={{ containerColor: '#00000000' }}
             contentPadding={{ start: 0, top: 0, bottom: 0, end: 0 }}
           >
-            <Box contentAlignment="center">{node.children.map((child) => render(child, depth + 1))}</Box>
+            <Box contentAlignment="center">
+              {node.children.map((child) => render(child, depth + 1, false, alpha))}
+            </Box>
           </Button>
         );
       case 'Text':
@@ -239,7 +290,7 @@ export function renderScene<A>(
           <Text
             key={id}
             modifiers={vertical ? [] : modifiers}
-            color={color}
+            color={color === undefined ? undefined : applyAlpha(color, alpha)}
             style={{ fontSize, fontWeight, textAlign: textAlign ?? horizontal }}
             maxLines={maxLines}
             overflow="ellipsis"
@@ -293,7 +344,7 @@ export function renderScene<A>(
             key={id}
             modifiers={modifiers}
             progress={node.value}
-            color={node.color}
+            color={node.color === undefined ? undefined : applyAlpha(node.color, alpha)}
           />
         );
       case 'Divider':
@@ -303,7 +354,7 @@ export function renderScene<A>(
             modifiers={[
               ...modifiers,
               ...(row ? [width(1), fillMaxHeight()] : [height(1), fillMaxWidth()]),
-              background('#80808080'),
+              background(applyAlpha('#80808080', alpha)),
             ]}
           />
         );
@@ -311,12 +362,20 @@ export function renderScene<A>(
         // Empty Compose boxes otherwise measure zero: photos lose their
         // placeholder color, captions lose contrast and avatar rings disappear.
         if (
-          !node.styles?.some((s) => s[0] === 'frame' && (s[1].width != null || s[1].maxWidth != null))
+          !node.styles?.some(
+            (s) =>
+              (s[0] === 'frame' && (s[1].width != null || s[1].maxWidth != null)) ||
+              (s[0] === 'relativeFrame' && s[1].axes === 'horizontal'),
+          )
         ) {
           modifiers.push(fillMaxWidth());
         }
         if (
-          !node.styles?.some((s) => s[0] === 'frame' && (s[1].height != null || s[1].maxHeight != null))
+          !node.styles?.some(
+            (s) =>
+              (s[0] === 'frame' && (s[1].height != null || s[1].maxHeight != null)) ||
+              (s[0] === 'relativeFrame' && s[1].axes === 'vertical'),
+          )
         ) {
           modifiers.push(fillMaxHeight());
         }
@@ -326,7 +385,7 @@ export function renderScene<A>(
             modifiers={[
               ...modifiers,
               ...(node.shape === 'circle' ? [round(100)] : []),
-              background(color ?? '#00000000'),
+              background(applyAlpha(color ?? '#00000000', alpha)),
             ]}
           />
         );
@@ -338,6 +397,7 @@ export function renderScene<A>(
               source={{ uri: node.uri }}
               contentScale="fit"
               contentDescription={node.accessibilityLabel}
+              alpha={alpha}
               modifiers={[width(node.size), height(node.size), ...modifiers]}
             />
           );
@@ -345,17 +405,25 @@ export function renderScene<A>(
         const glyph = node.fallback;
         if (!glyph) return <Spacer key={id} modifiers={[width(0), height(0)]} />;
         return (
-          <Text key={id} modifiers={modifiers} color={node.color} style={{ fontSize: node.size }}>
+          <Text
+            key={id}
+            modifiers={modifiers}
+            color={applyAlpha(color ?? node.color, alpha)}
+            style={{ fontSize: fontSize ?? node.size }}
+          >
             {glyph}
           </Text>
         );
       }
+      default:
+        throw new Error('Unknown scene node');
     }
   }
   try {
     const body = render(spec.root, 0);
     return seen.size === Object.keys(spec.elements).length ? body : null;
-  } catch {
+  } catch (error) {
+    if (typeof console !== 'undefined') console.warn('[expo-widget-ui] scene render failed', error);
     return null;
   }
 }

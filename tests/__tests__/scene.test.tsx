@@ -52,6 +52,24 @@ test('publishScene queues, caches images, versions and returns the latest scene 
   const snapshot = await publishScene('SceneWidget', { scene, data: { count: 1 } });
   expect(snapshot.revision).toBe(1);
   expect(cacheImage).toHaveBeenCalledWith('file:///photo.png');
+  const remoteScene = createScene(<Scene.Image uiImage="https://cdn.example.com/a.png" />);
+  await expect(publishScene('SceneWidget', { scene: remoteScene })).rejects.toThrow(
+    'Image URI not allowed',
+  );
+  const remoteCache = jest.fn().mockResolvedValue('file:///remote.png');
+  const allowRemote = registerWidget('SceneOrigin', { updateSnapshot: jest.fn() }, {
+    platform: 'ios',
+    allowedImageOrigins: ['https://cdn.example.com'],
+    cacheImage: remoteCache,
+  });
+  const remoteSnapshot = await publishScene('SceneOrigin', { scene: remoteScene });
+  expect(remoteCache).toHaveBeenCalledWith('https://cdn.example.com/a.png');
+  expect(
+    Object.values(remoteSnapshot.scene.elements).some(
+      (node) => node.type === 'Image' && node.uri === 'file:///remote.png',
+    ),
+  ).toBe(true);
+  allowRemote();
   const sent = JSON.parse(updateSnapshot.mock.calls[0][0].snapshot);
   expect(sent.scene).toEqual(snapshot.scene);
   expect(

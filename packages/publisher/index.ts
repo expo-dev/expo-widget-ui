@@ -4,6 +4,7 @@ import type {
   RenderEnvironment,
   WidgetSnapshot,
   JsonObject,
+  ValidationOptions,
 } from '../core';
 import {
   assertJson,
@@ -14,8 +15,8 @@ import {
   lowerDocument,
   selectRoot,
 } from '../core';
-import { getChannel, type Registration, type Target } from './channel';
-import { prepareUri } from './images';
+import { enqueue, getChannel, type Registration, type Target } from './channel';
+import { createImagePreparer } from './images';
 
 export { registerWidget } from './channel';
 
@@ -30,31 +31,27 @@ const families: NonNullable<Publication['family']>[] = ['compact', 'regular', 'e
 
 /** Last successful JSON document snapshot from this registration period. */
 export function getPublishedSnapshot(kind: string): WidgetSnapshot | undefined {
-  const serialized = getChannel(kind)?.last;
+  const serialized = getChannel(kind)?.lastDocument;
   return serialized ? JSON.parse(serialized) : undefined;
 }
 
 async function prepareImages(document: WidgetDocument, options: Registration) {
-  const cached = new Map<string, Promise<string>>();
+  const prepare = createImagePreparer(options);
   async function visit(node: WidgetNode): Promise<void> {
     if ((node.type === 'image' || node.type === 'icon') && node.uri) {
-      let prepared = cached.get(node.uri);
-      if (!prepared) {
-        prepared = prepareUri(node.uri, options);
-        cached.set(node.uri, prepared);
-      }
-      node.uri = await prepared;
-      validateImageUri(node.uri);
+      node.uri = await prepare(node.uri);
     }
     if ('children' in node) await Promise.all(node.children.map(visit));
   }
-  await visit(document.root);
-  for (const variant of document.variants ?? []) await visit(variant.root);
+  await Promise.all([
+    visit(document.root),
+    ...(document.variants ?? []).map((variant) => visit(variant.root)),
+  ]);
 }
 
 function preflight(
   document: WidgetDocument,
-  target: Target,
+  target: Target & ValidationOptions,
   family: Publication['family'],
   data: JsonObject,
   extensions?: Registration['extensions'],
@@ -80,9 +77,22 @@ function preflight(
         if (checked.has(id)) continue;
         checked.add(id);
         diagnose(document, matrix, extensions).forEach((issue) => result.add(issue));
-        lowerDocument(document, { ...document.initialData, ...data }, matrix.environment, {
-          icons: extensions?.icons,
-        });
+        const tree = lowerDocument(
+          document,
+          { ...document.initialData, ...data },
+          matrix.environment,
+          extensions,
+        );
+        for (const [nodeId, node] of Object.entries(tree.elements)) {
+          if ((node.type === 'Image' || node.type === 'Icon') && node.uri) {
+            validateImageUri(node.uri, target);
+          }
+          if (target.platform === 'android' && 'children' in node) {
+            const gap = node.type === 'Row' || node.type === 'Column' ? (node.gap ?? 0) : 0;
+            const count = gap > 0 ? node.children.length * 2 - 1 : node.children.length;
+            if (count > 10) result.add(nodeId + ': Glance child limit exceeded');
+          }
+        }
       }
     }
   }
@@ -122,22 +132,18 @@ export async function publishWidget(kind: string, input: Publication): Promise<W
       family: input.family,
     }),
   );
-  const result = channel.pending.then(async () => {
+  return enqueue(channel, async () => {
     await prepareImages(snapshot.document, options);
     validateDocument(snapshot.document, options);
     snapshot.publishedAt = Date.now();
-    snapshot.revision = (channel.last ? JSON.parse(channel.last).revision : 0) + 1;
+    snapshot.revision = channel.revision + 1;
     // A string round-trips JSON null even through iOS property lists.
     const serialized = JSON.stringify(snapshot);
     await host.updateSnapshot({ snapshot: serialized });
-    channel.last = serialized;
+    channel.revision = snapshot.revision;
+    channel.lastDocument = serialized;
     return snapshot;
   });
-  channel.pending = result.then(
-    () => {},
-    () => {},
-  );
-  return result;
 }
 
 export { publishTimeline } from './timeline';

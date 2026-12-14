@@ -12,10 +12,10 @@
   },
   "author": "tbxark (https://github.com/tbxark)",
   "license": "MIT",
-  "main": "./index.ts",
+  "main": "./dist/index.js",
   "module": "./dist/index.js",
   "react-native": "./index.ts",
-  "types": "./index.ts",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "react-native": "./index.ts",

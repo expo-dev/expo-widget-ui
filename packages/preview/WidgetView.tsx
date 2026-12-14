@@ -8,6 +8,7 @@ import {
   lowerDocument,
   reduceAction,
   validateDocument,
+  validateImageUri,
   type CapabilityMatrix,
   type CompatibilityMode,
   type JsonObject,
@@ -126,11 +127,13 @@ function RenderAdapter({
 export function WidgetView(props: WidgetViewProps) {
   const { document, data, mode = 'native', onError, adapter: provided } = props;
   const appearance = useColorScheme();
+  const nativeOsVersion = Number.parseInt(String(Platform.Version), 10);
+  const osVersion = Number.isFinite(nativeOsVersion) ? nativeOsVersion : undefined;
   const env = useMemo<RenderEnvironment>(() => {
     const size = props.size ?? props.environment?.size;
-    return {
+    const result: RenderEnvironment = {
       platform: provided?.platform ?? (Platform.OS === 'android' ? 'android' : 'ios'),
-      osVersion: parseInt(String(Platform.Version), 10),
+      osVersion,
       ...props.environment,
       host: 'preview',
       appearance:
@@ -140,7 +143,9 @@ export function WidgetView(props: WidgetViewProps) {
       // identically. Without a size the host has no measurable family.
       family: props.environment?.family ?? familyForSize(size),
     };
-  }, [appearance, props.appearance, provided, props.environment, props.size]);
+    if (!Number.isFinite(result.osVersion)) result.osVersion = undefined;
+    return result;
+  }, [appearance, osVersion, props.appearance, provided, props.environment, props.size]);
   const adapter = useMemo(() => provided ?? expoAdapter(env), [env, provided]);
   const [state, setState] = useState<{ document: WidgetDocument; data: JsonObject }>();
   const pending = useRef(state);
@@ -167,8 +172,11 @@ export function WidgetView(props: WidgetViewProps) {
         props.extensions,
       );
       for (const node of Object.values(tree.elements)) {
-        if ((node.type === 'Image' || node.type === 'Icon') && node.uri && !node.uri.startsWith('file:'))
-          throw new Error('Cache the image locally before preview');
+        if ((node.type === 'Image' || node.type === 'Icon') && node.uri) {
+          if (!node.uri.startsWith('file:'))
+            throw new Error('Cache the image locally before preview');
+          validateImageUri(node.uri);
+        }
       }
       return { active, tree, issues };
     } catch (error) {
@@ -188,9 +196,11 @@ export function WidgetView(props: WidgetViewProps) {
     data,
   ]);
   const message = result.error?.message;
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   useEffect(() => {
-    if (message) onError?.(new Error(message));
-  }, [message, onError]);
+    if (message) onErrorRef.current?.(new Error(message));
+  }, [message]);
   if (!result.active) return <Text accessibilityRole="alert">{message}</Text>;
   const { tree, issues, active } = result;
   const readonly = mode === 'readonly' || mode === 'compatibility' || mode === 'edit';

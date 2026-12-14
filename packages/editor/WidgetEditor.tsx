@@ -1,11 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 import {
   validateDocument,
   exportDocument,
   familyForSize,
   importDocument,
-  selectRoot,
   type JsonObject,
   type WidgetDocument,
   type WidgetNode,
@@ -22,6 +21,11 @@ import { editorState, edit, flattenNode, changeNode } from './state';
 export interface WidgetEditorProps extends WidgetViewProps {
   onChange: (document: WidgetDocument) => void;
 }
+function variantLabel(when: Record<string, unknown>) {
+  const entries = Object.entries(when);
+  return entries.length ? entries.map(([key, value]) => key + '=' + String(value)).join(' ') : 'any';
+}
+
 const additions: WidgetNode[] = [
   { id: 'text', type: 'text', text: 'Text' },
   { id: 'icon', type: 'icon', name: 'star.fill', size: 16, color: '#111111' },
@@ -42,7 +46,11 @@ export function WidgetEditor(props: WidgetEditorProps) {
   try {
     validateDocument(props.document, props);
   } catch (error) {
-    return <Text accessibilityRole="alert">{String(error)}</Text>;
+    return (
+      <Text accessibilityRole="alert">
+        {error instanceof Error ? error.message : String(error)}
+      </Text>
+    );
   }
   return <EditorContent {...props} />;
 }
@@ -56,6 +64,7 @@ function EditorContent(props: WidgetEditorProps) {
   const [image, setImage] = useState('');
   const [appearance, setAppearance] = useState(props.appearance ?? 'light');
   const [size, setSize] = useState(props.size ?? { width: 160, height: 160 });
+  const [selectedVariant, setSelectedVariant] = useState(-1);
   const family = props.environment?.family ?? familyForSize(size);
   const platform =
     props.adapter?.platform ?? (Platform.OS === 'android' ? 'android' : 'ios');
@@ -75,14 +84,27 @@ function EditorContent(props: WidgetEditorProps) {
     }));
   const allAdditions = [...additions, ...customAdditions];
   const state = history.document === document ? history : editorState(document);
-  const root = selectRoot(document, {
-    platform,
-    family,
+  const variantIndex =
+    selectedVariant >= 0 && selectedVariant < (document.variants?.length ?? 0)
+      ? selectedVariant
+      : -1;
+  const variant = variantIndex >= 0 ? document.variants?.[variantIndex] : undefined;
+  const root = variant?.root ?? document.root;
+  const previewDocument = useMemo(() => {
+    const preview: WidgetDocument = { ...document, root };
+    delete preview.variants;
+    return preview;
+  }, [document, root]);
+  const previewEnvironment = {
     ...props.environment,
-    host: 'preview',
-    appearance,
-    size,
-  });
+    ...(variant?.when.platform ? { platform: variant.when.platform } : {}),
+    ...(variant?.when.family ? { family: variant.when.family } : {}),
+    ...(variant?.when.renderingMode ? { renderingMode: variant.when.renderingMode } : {}),
+    ...(variant?.when.locale ? { locale: variant.when.locale } : {}),
+    ...(variant?.when.layoutDirection ? { layoutDirection: variant.when.layoutDirection } : {}),
+    family: variant?.when.family ?? family,
+  };
+  const previewAppearance = variant?.when.appearance ?? appearance;
   const node =
     flattenNode(root).find(({ node }) => node.id === (props.selectedNodeId ?? selected))?.node ?? root;
   function select(id: string) {
@@ -94,7 +116,7 @@ function EditorContent(props: WidgetEditorProps) {
       fn();
       setError('');
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
   function commit(change: WidgetDocument | 'undo' | 'redo') {
@@ -126,15 +148,37 @@ function EditorContent(props: WidgetEditorProps) {
       <ScrollView horizontal>
         <WidgetView
           {...props}
+          document={previewDocument}
           size={size}
-          environment={{ ...props.environment, family }}
-          appearance={appearance}
+          environment={previewEnvironment}
+          appearance={previewAppearance}
           selectedNodeId={node.id}
           mode="edit"
           onSelectNode={select}
           compatibility="diagnostic"
         />
       </ScrollView>
+      {(document.variants?.length ?? 0) > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+          <Button
+            title={variantIndex < 0 ? '● root' : 'root'}
+            onPress={() => setSelectedVariant(-1)}
+          />
+          {document.variants!.map((variant, index) => (
+            <Button
+              key={index}
+              title={
+                (variantIndex === index ? '● ' : '') +
+                'v' +
+                (index + 1) +
+                ' ' +
+                variantLabel(variant.when)
+              }
+              onPress={() => setSelectedVariant(index)}
+            />
+          ))}
+        </View>
+      )}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
         <Button
           title={appearance}

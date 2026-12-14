@@ -4,6 +4,45 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- JSON lowering now preserves node `accessibilityLabel` on both content nodes
+  and action button wrappers, including custom and icon templates.
+- Icon fallback resolution now uses the same order (app `icons` map, then node
+  `fallback`) for built-in icons and templates; icon overrides receive resolved
+  default size and color.
+- Capability checks mark every capability `unverified` for SDKs other than 58
+  and HarmonyOS, and handle non-finite OS versions safely.
+- Diagnostics no longer treat `Object.prototype` keys as registered custom
+  components or icons.
+- Token resolution rejects unknown token groups and malformed values.
+- Image URI validation reports malformed percent escapes and URLs cleanly.
+- Android rendering fixes: circle/rectangle background shapes, icon fill/font
+  overrides, image/icon opacity, relative-frame-aware shape sizing, and unknown
+  node failures.
+- Scene and document snapshots are stored separately per kind channel while
+  sharing revision ordering.
+- Preview environment ignores non-finite Native `Platform.Version` values.
+
+### Changed
+
+- Removed the redundant public `createSpec` helper; use `createScene(body, { background })`.
+- Removed unused scene `bind` and `role` fields.
+- `createScene` and `createTemplate` support pure function components and
+  validate text children instead of stringifying unsupported elements.
+- Publisher image preparation is shared, parallel, and deduplicated per publication.
+- Compiler requires extension `renderCustom` to be exported, rejects
+  `extension`/`icons` for custom entries, and reports missing files in `--check`.
+- Added `shapes.circle()` and `shapes.rectangle()`.
+- Android rendering now approximates numeric max dimensions, container frame
+  alignment, and color/image opacity; image/icon opacity is applied natively.
+- `WidgetEditor` can switch between the base root and existing variants and
+  maps variant `when` conditions into the preview environment.
+- The config plugin now supports Kotlin DSL Gradle build files as well as Groovy.
+- Cached widget images are re-hashed once per process before reuse.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

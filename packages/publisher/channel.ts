@@ -16,13 +16,15 @@ export interface SnapshotHost {
  */
 export interface Registration extends ValidationOptions, Target {
   cacheImage?: (uri: string) => Promise<string>;
-  extensions?: Pick<WidgetExtensions, 'manifest' | 'icons'>;
+  extensions?: WidgetExtensions;
 }
 
 export interface Channel {
   host: SnapshotHost;
   options: Registration;
-  last?: string;
+  revision: number;
+  lastScene?: string;
+  lastDocument?: string;
   pending: Promise<void>;
 }
 
@@ -35,6 +37,16 @@ export function checkKind(kind: string) {
 
 export function getChannel(kind: string) {
   return channels.get(kind);
+}
+
+/** Serialize publication work per registered kind; failures do not block later work. */
+export function enqueue<T>(channel: Channel, task: () => Promise<T>): Promise<T> {
+  const result = channel.pending.then(task);
+  channel.pending = result.then(
+    () => {},
+    () => {},
+  );
+  return result;
 }
 
 /**
@@ -58,7 +70,18 @@ export function registerWidget(kind: string, host: SnapshotHost, options: Regist
     throw new Error('Invalid OS version');
   if (options.sdkVersion !== undefined && (!Number.isInteger(options.sdkVersion) || options.sdkVersion < 1))
     throw new Error('Invalid SDK version');
-  const channel = { host, options, pending: Promise.resolve() };
+  if (options.cacheImage !== undefined && typeof options.cacheImage !== 'function')
+    throw new Error('Invalid cacheImage');
+  for (const key of ['allowedUrls', 'allowedImageOrigins'] as const) {
+    const value = options[key];
+    if (
+      value !== undefined &&
+      (!Array.isArray(value) || value.some((item) => typeof item !== 'string'))
+    ) {
+      throw new Error('Invalid ' + key);
+    }
+  }
+  const channel: Channel = { host, options, revision: 0, pending: Promise.resolve() };
   channels.set(kind, channel);
   return () => {
     if (channels.get(kind) === channel) channels.delete(kind);

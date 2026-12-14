@@ -161,7 +161,8 @@ instead point `pnpm.patchedDependencies` at the shipped patch file.
   leaving default system content margins enabled makes the real widget inset
   differently.
 - The `expo-widget-ui` config plugin teaches the Expo Widgets Android Gradle
-  task to track generated `initialLayout` files.
+  task to track generated `initialLayout` files for both Groovy and Kotlin DSL
+  build files.
 
 ---
 
@@ -683,8 +684,10 @@ registerWidget('WeatherWidget', widget, {
 });
 ```
 
-The publisher cannot execute `render`; it uses the manifest and icon map to
-preflight and rejects unknown components or unresolvable Android icons.
+Without `render`, the publisher uses the manifest and icon map to preflight and
+rejects unknown components or unresolvable Android icons. Passing `render` in
+registration options additionally lowers custom templates during publish
+preflight.
 
 #### Desktop codegen
 
@@ -842,11 +845,19 @@ history. Features:
 - component tree selection;
 - add text, icon, column, row, stack, spacer, divider, button, progress and image;
 - add manifest-declared custom components with their default props;
+- switch between the base root and declared variants; selecting a variant maps
+  its `when` platform/family/appearance/renderingMode/locale/layoutDirection
+  into the preview environment;
 - edit an icon name in the basic inspector; edit custom props via node JSON;
 - move up/down, remove, replace a node;
 - basic inspector (text/URI, background, radius) and raw node JSON;
 - undo/redo (100 documents);
 - import/export the document JSON.
+
+When a document has variants, the `root` / `v1` / `v2` buttons choose exactly
+which root is previewed and edited; variant `when` values are applied to the
+preview environment. The editor does not auto-select a variant from the preview
+size.
 
 The editor only edits `WidgetDocument`. It never mutates native views and does
 not publish. Call `publishWidget()` only after the user confirms.
@@ -945,8 +956,10 @@ const unregister = registerWidget('CounterWidget', widget, {
 a kind already installed by the config plugin. The returned function unregisters
 the channel in this JS context.
 
-Registration only needs the extension `manifest` and `icons` for preflight; the
-`renderCustom` hook is used by the preview and inlined by codegen.
+Registration needs the extension `manifest` and `icons` for preflight; passing
+`render` is optional and lets publish preflight lower custom templates too.
+`renderCustom` may run multiple times during preflight, so it must be pure. The
+preview uses `renderCustom`, and codegen inlines it into widget entries.
 
 ### Scene publishing (recommended)
 
@@ -1002,8 +1015,8 @@ A failure leaves the previous successful snapshot untouched. Native calls
 returning success mean the host accepted the request; the system decides when to
 redraw.
 
-`getPublishedSnapshot(kind)` returns the last successful snapshot **from this
-registration period only**. The native host persists the real snapshot; the app
+`getPublishedSnapshot(kind)` returns the last successful JSON document snapshot
+**from this registration period only**. The native host persists the real snapshot; the app
 copy is not durable.
 
 ### Images
@@ -1100,9 +1113,10 @@ With SDK 58:
 
 `diagnose(document, matrix, options)` returns human-readable issues for the
 selected root. Pass `{ manifest, icons }` so custom components and Android icon
-resolution can be checked. `publishWidget()` checks all reachable variants and
-families, not just the
-currently visible one.
+resolution can be checked. It checks hidden `visibleWhen` nodes too, because
+actions can reveal them; `publishWidget()` checks all reachable variants and
+families, not just the currently visible one, and also checks the lowered tree
+for Glance child limits.
 
 Compatibility modes:
 
@@ -1117,8 +1131,7 @@ Never silently drop a property that affects layout or interaction.
 ## JSX scene API
 
 `expo-widget-ui/jsx` is the TSX authoring layer. `createScene` builds a
-`WidgetScene` for the default route; `createSpec` remains available when you
-want to pass an explicit background positionally.
+`WidgetScene` for the default route.
 
 ```tsx
 import { Scene, createScene } from 'expo-widget-ui';
@@ -1152,7 +1165,8 @@ Elements: `Row`, `Column`, `Box`, `Text` (`live` renders a `Clock`), `Image`
 (`uiImage`; `systemName` plus optional `fallback` renders an `Icon`), `Icon`
 (`name`, `size`, `color`, optional `fallback` / `uri`), `Circle`, `Rectangle`,
 `Spacer`, `Progress`, `Divider`, `Timer`, `RelativeDate`, `Button`,
-`Pressable`, `sceneButton<A>()`. Fragments and raw strings or numbers are supported.
+`Pressable`, `sceneButton<A>()`. Fragments, raw strings or numbers and pure
+function components (no hooks) are supported.
 
 Style helpers exported by `expo-widget-ui/jsx` (the resulting scene tuple is in
 parentheses):
@@ -1166,13 +1180,18 @@ rotationEffect, shadow, strokeBorder (border), symbolEffect,
 contentTransition, buttonStyle
 ```
 
-`shapes.capsule()` and `shapes.roundedRectangle({ cornerRadius })` are available
-for `background` / `clipShape`.
+`shapes.capsule()`, `shapes.circle()`, `shapes.rectangle()` and
+`shapes.roundedRectangle({ cornerRadius })` are available for `background` /
+`clipShape`.
 
-Only a subset is meaningful on Android Glance: `frame`, `relativeFrame`,
-`padding`, `background`, `clip`, `fill`, `font`, `lines`, `textAlign`, `fit`,
-`opacity`. Other modifiers are ignored by the Android renderer; the iOS renderer
-supports the full list.
+Only a subset is meaningful on Android Glance: `frame` (exact sizes and fill;
+numeric max dimensions are approximated as fixed sizes because Glance has no
+max constraint), `relativeFrame`, `padding`, `background`, `clip`, `fill`,
+`font`, `lines`, `textAlign`, `fit` and `opacity` (approximated by multiplying
+into explicit colors and image alpha; zero opacity hides any node). Explicit
+`frame.alignment` on containers is emulated with an extra `Box` wrapper. Other
+modifiers are ignored by the Android renderer; the iOS renderer supports the
+full list.
 
 `WidgetSpec` allows more than the JSON protocol: icons, shapes, live clocks,
 timers, relative dates and extra modifiers. Preview them with `SceneView`.
@@ -1202,6 +1221,9 @@ for anything that needs to tick.
   builds the scene for the intended family.
 - Identical Android canvas math for trusted JSX `relativeFrame`: both the
   preview and the generated Android entry pass measured dp as the canvas.
+  On iOS the preview uses the supplied `size` as the relative-frame canvas while
+  the widget uses SwiftUI `containerRelativeFrame`; exact parity assumes the
+  preview size is the real widget size.
 
 ### Requires correct integration
 
@@ -1275,10 +1297,12 @@ These are known gaps, not silent behavior:
 - Generic documents cannot set a whole-widget tap URL. Only `navigate` actions
   become links on iOS.
 - Remote images are not downloaded automatically; supply `cacheImage`.
-- Android does not emulate shadows, borders, rotation, opacity composites or
-  gradients beyond the solid fallback, and an unstyled `Spacer` is a fixed gap.
-- The editor edits the currently selected variant root; it has no variant
-  switcher yet. Use JSON import/export for other variants.
+- Images returned by custom template renderers are not cached by `publishWidget`; store them in the shared widget directory or cache them in the app before returning the template.
+- Android still cannot fully emulate shadows, borders, rotation or gradients
+  beyond the solid fallback; opacity is approximated per explicit color/image,
+  and an unstyled `Spacer` is a fixed gap.
+- The editor can switch and edit existing variant roots but does not create,
+  remove or duplicate variants; use JSON import/export for variant CRUD.
 - Capability data is coarse and SDK-58-specific. Other SDKs become `unverified`.
 - Accessibility roles, dynamic type previews and visual selection overlays are
   not implemented.
@@ -1467,14 +1491,14 @@ are excluded from the npm tarball except the small counter fixture.
 | `expo-widget-ui/json` | `WidgetDocument`, validation/lowering, `WidgetView`, editor, document publisher, capabilities. |
 | `expo-widget-ui/core` | Protocol types, validation, lowering, binding, tokens, reducer, capabilities and extension types. Pure JS, safe on Node. |
 | `expo-widget-ui/scene` | `WidgetScene`, `WidgetSpec`, `SceneNode`, `CustomSceneTemplate`, style tuple helpers. |
-| `expo-widget-ui/jsx` | Typed scene elements, style helpers, `createScene`, `createSpec`, `createTemplate`, `Scene`. |
+| `expo-widget-ui/jsx` | Typed scene elements, style helpers, `createScene`, `createTemplate`, `Scene`. |
 | `expo-widget-ui/compiler` | ESM `generateSceneEntry` / `generateEntry` / `loadExtension` / `writeEntry` / `writeSceneEntry`. |
 | `expo-widget-ui/app.plugin.js` | Expo config plugin. |
 | `expo-widget-ui/package.json` | Package metadata. |
 
 Root exports include:
 
-- `SceneView`, `createScene`, `createSpec`, `createTemplate`, `Scene` and scene
+- `SceneView`, `createScene`, `createTemplate`, `Scene` and scene
   elements/style helpers;
 - `WidgetScene`, `WidgetSpec`, `SceneNode`, `SceneStyle`, `CustomSceneTemplate`,
   `WidgetAction`;

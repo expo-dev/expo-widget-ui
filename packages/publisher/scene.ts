@@ -1,9 +1,9 @@
 import type { JsonObject, WidgetAction } from '../protocol/actions';
 import type { RenderEnvironment } from '../protocol/nodes';
 import type { WidgetScene } from '../core/scene';
-import { assertJson, validateImageUri } from '../protocol/safety';
-import { getChannel, type Registration } from './channel';
-import { prepareUri } from './images';
+import { assertJson } from '../protocol/safety';
+import { enqueue, getChannel, type Registration } from './channel';
+import { createImagePreparer } from './images';
 
 const families: NonNullable<RenderEnvironment['family']>[] = ['compact', 'regular', 'expanded'];
 const MAX_SCENE_BYTES = 512 * 1024;
@@ -52,26 +52,28 @@ function normalizeScene<A>(scene: WidgetScene<A>): WidgetScene<A> {
     if (!Object.hasOwn(detached.elements, id)) throw new Error('Scene child is missing: ' + id);
     seen.add(id);
     const node = detached.elements[id];
-    if ('children' in node) node.children.forEach((child) => visit(child, depth + 1));
+    if (!node || typeof node !== 'object' || typeof node.type !== 'string')
+      throw new Error('Invalid scene node: ' + id);
+    if ('children' in node) {
+      if (!Array.isArray(node.children) || node.children.some((child) => typeof child !== 'string'))
+        throw new Error('Invalid scene children: ' + id);
+      node.children.forEach((child) => visit(child, depth + 1));
+    }
   }
-  visit(detached.root, 1);
+  visit(detached.root, 0);
   if (seen.size !== ids.length) throw new Error('Scene contains unreachable nodes');
   return detached;
 }
 
 async function prepareSceneImages(scene: WidgetScene<unknown>, options: Registration) {
-  const cached = new Map<string, Promise<string>>();
-  for (const node of Object.values(scene.elements)) {
-    if ((node.type === 'Image' || node.type === 'Icon') && node.uri) {
-      let prepared = cached.get(node.uri);
-      if (!prepared) {
-        prepared = prepareUri(node.uri, options);
-        cached.set(node.uri, prepared);
+  const prepare = createImagePreparer(options);
+  await Promise.all(
+    Object.values(scene.elements).map(async (node) => {
+      if ((node.type === 'Image' || node.type === 'Icon') && node.uri) {
+        node.uri = await prepare(node.uri);
       }
-      node.uri = await prepared;
-      validateImageUri(node.uri);
-    }
-  }
+    }),
+  );
 }
 
 /**
@@ -102,35 +104,28 @@ export async function publishScene<A extends object = WidgetAction>(
       throw new Error('Expected data object');
     assertJson(input.data);
   }
-  const snapshot = JSON.parse(
-    JSON.stringify({
-      scene: normalizeScene(input.scene),
-      ...(input.data === undefined ? {} : { data: input.data }),
-      ...(input.family === undefined ? {} : { family: input.family }),
-    }),
-  ) as SceneSnapshot<A>;
-  const result = channel.pending.then(async () => {
+  const data = input.data === undefined ? undefined : (JSON.parse(JSON.stringify(input.data)) as JsonObject);
+  const snapshot = {
+    scene: normalizeScene(input.scene),
+    ...(data === undefined ? {} : { data }),
+    ...(input.family === undefined ? {} : { family: input.family }),
+  } as SceneSnapshot<A>;
+  return enqueue(channel, async () => {
     await prepareSceneImages(snapshot.scene as WidgetScene<unknown>, channel.options);
     snapshot.publishedAt = Date.now();
-    snapshot.revision = (channel.last ? JSON.parse(channel.last).revision : 0) + 1;
+    snapshot.revision = channel.revision + 1;
     const serialized = JSON.stringify(snapshot);
     await channel.host.updateSnapshot({ snapshot: serialized });
-    channel.last = serialized;
+    channel.revision = snapshot.revision;
+    channel.lastScene = serialized;
     return snapshot;
   });
-  channel.pending = result.then(
-    () => {},
-    () => {},
-  );
-  return result;
 }
 
 /** Last successful scene snapshot from this registration period, if any. */
 export function getPublishedSceneSnapshot<A = WidgetAction>(
   kind: string,
 ): SceneSnapshot<A> | undefined {
-  const serialized = getChannel(kind)?.last;
-  if (!serialized) return undefined;
-  const snapshot = JSON.parse(serialized);
-  return snapshot && snapshot.scene ? snapshot : undefined;
+  const serialized = getChannel(kind)?.lastScene;
+  return serialized ? (JSON.parse(serialized) as SceneSnapshot<A>) : undefined;
 }
