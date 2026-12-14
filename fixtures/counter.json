@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "counter",
+  "tokens": {
+    "colors": {"panel": {"light": "#EBF7FF", "dark": "#10334A"}, "ink": {"light": "#10334A", "dark": "#EBF7FF"}},
+    "spacing": {"card": 12, "row": 4}
+  },
+  "initialData": {"count": 0, "show": true},
+  "actions": {
+    "increment": {"operation": "increment", "path": "count", "value": 1},
+    "decrement": {"operation": "decrement", "path": "count"},
+    "toggle": {"operation": "toggle", "path": "show"},
+    "reset": {"operation": "set", "path": "count", "value": 0}
+  },
+  "root": {
+    "id": "root", "type": "column",
+    "style": {"width": "fill", "height": "fill", "padding": "$spacing.card", "gap": "$spacing.row", "background": "$colors.panel", "alignment": "center"},
+    "children": [
+      {"id": "title", "type": "text", "text": "Count {{count}}", "style": {"color": "$colors.ink", "fontWeight": "bold", "fontSize": 18}},
+      {"id": "actions", "type": "row", "style": {"gap": 10}, "children": [
+        {"id": "less", "type": "button", "style": {"width": 48, "height": 48, "fontSize": 24, "fontWeight": "bold", "color": "$colors.ink"}, "label": "−", "action": {"type": "dispatch", "name": "decrement"}},
+        {"id": "more", "type": "button", "style": {"width": 48, "height": 48, "fontSize": 24, "fontWeight": "bold", "color": "$colors.ink"}, "label": "+", "action": {"type": "dispatch", "name": "increment"}}
+      ]},
+      {"id":"bar","type":"progress","value":0.6,"visibleWhen":"show","style":{"width":100,"color":"#328CE0"}}
+    ]
+  }
+}

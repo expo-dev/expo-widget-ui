@@ -1,0 +1,244 @@
+diff --git a/android/src/main/java/expo/modules/widgets/WidgetsModule.kt b/android/src/main/java/expo/modules/widgets/WidgetsModule.kt
+--- a/android/src/main/java/expo/modules/widgets/WidgetsModule.kt
++++ b/android/src/main/java/expo/modules/widgets/WidgetsModule.kt
+@@ -41,6 +41,14 @@
+         directory.toURI().toString()
+       } else {
+         ""
++      }
++    }
++
++    Function("getWidgetSizes") { name: String ->
++      val manager = android.appwidget.AppWidgetManager.getInstance(context)
++      val ids = manager.getAppWidgetIds(widgetProviderComponentName(context, name))
++      ids.toList().mapNotNull { id ->
++        WidgetsStorage.getDictionary(context, "__expo_widgets_${name}_size_$id")
+       }
+     }
+
+diff --git a/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt b/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt
+--- a/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt
++++ b/android/src/main/java/expo/modules/widgets/ExpoWidgetsPeekWidget.kt
+@@ -25,9 +25,15 @@
+     val layout = WidgetsLayoutRegistry.layout(appContext, widgetName)
+       ?: return createErrorRoot("No layout found for $widgetName")
+     val props = WidgetsLayoutRegistry.props(appContext, widgetName)
+-    val environment = getWidgetEnvironment(appContext)
++    val dimensions = mapOf("width" to size.width.value, "height" to size.height.value)
++    // Remember the exact dp proposal, including launcher-specific margins.
++    val sizeKey = "__expo_widgets_${widgetName}_size_${id.appWidgetId}"
++    if (WidgetsStorage.getString(appContext, sizeKey) != WidgetsJson.stringifyMap(dimensions)) {
++      WidgetsStorage.set(appContext, sizeKey, dimensions)
++    }
++    val environment = getWidgetEnvironment(appContext) + ("widgetSize" to dimensions)
+     val node = evaluateLayout(appContext, layout, props, environment)
+
+-    return node.toPeekRoot(appContext, InteractionSource.Widget(widgetName), size)
++    return node.toPeekRoot(appContext, InteractionSource.Widget(widgetName, size.width.value, size.height.value), size)
+   }
+ }
+diff --git a/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt b/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt
+--- a/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt
++++ b/android/src/main/java/expo/modules/widgets/WidgetInteractionAction.kt
+@@ -9,6 +9,8 @@
+
+ internal const val WIDGET_INTERACTION_ACTION = "expo.modules.widgets.ACTION_WIDGET_INTERACTION"
+ internal const val NOTIFICATION_INTERACTION_ACTION = "expo.modules.widgets.ACTION_NOTIFICATION_INTERACTION"
++internal const val WIDGET_WIDTH_EXTRA = "expo.modules.widgets.extra.WIDTH"
++internal const val WIDGET_HEIGHT_EXTRA = "expo.modules.widgets.extra.HEIGHT"
+ internal const val WIDGET_INTERACTION_SOURCE_EXTRA = "expo.modules.widgets.extra.SOURCE"
+ internal const val WIDGET_INTERACTION_TARGET_EXTRA = "expo.modules.widgets.extra.TARGET"
+ internal const val WIDGET_INTERACTION_NOTIFICATION_ID_EXTRA = "expo.modules.widgets.extra.NOTIFICATION_ID"
+@@ -16,7 +18,7 @@
+ internal sealed interface InteractionSource {
+   val name: String
+
+-  data class Widget(override val name: String) : InteractionSource
++  data class Widget(override val name: String, val width: Float, val height: Float) : InteractionSource
+
+   data class Notification(override val name: String, val notificationId: String) : InteractionSource
+ }
+@@ -30,6 +32,8 @@
+   val intent = when (source) {
+     is InteractionSource.Widget -> Intent(WIDGET_INTERACTION_ACTION)
+       .setComponent(widgetProviderComponentName(context, source.name))
++      .putExtra(WIDGET_WIDTH_EXTRA, source.width)
++      .putExtra(WIDGET_HEIGHT_EXTRA, source.height)
+
+     is InteractionSource.Notification -> Intent(NOTIFICATION_INTERACTION_ACTION)
+       .setClass(context, ExpoWidgetsNotificationReceiver::class.java)
+@@ -53,10 +57,17 @@
+ }
+
+ internal object WidgetsInteraction {
+-  fun handle(context: Context, source: String, target: String) {
++  fun handle(context: Context, source: String, target: String, intent: Intent) {
+     val layout = WidgetsLayoutRegistry.layout(context, source) ?: return
+     val props = WidgetsLayoutRegistry.props(context, source)
+-    val environment = getWidgetEnvironment(context) + ("target" to target)
++    val environment = getWidgetEnvironment(context).toMutableMap()
++    environment["target"] = target
++    // Resolve the same layout variant that produced the tapped button.
++    val width = intent.getFloatExtra(WIDGET_WIDTH_EXTRA, 0f)
++    val height = intent.getFloatExtra(WIDGET_HEIGHT_EXTRA, 0f)
++    if (width > 0 && height > 0) {
++      environment["widgetSize"] = mapOf("width" to width, "height" to height)
++    }
+     val updatedProps = evaluateWidgetButtonPress(context, layout, props, environment)
+
+     if (updatedProps != null) {
+diff --git a/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt b/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt
+--- a/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt
++++ b/android/src/main/java/expo/modules/widgets/ExpoWidgetsAppWidgetProvider.kt
+@@ -8,13 +8,17 @@
+ open class ExpoWidgetsAppWidgetProvider(
+-  widgetName: String
++  private val widgetName: String
+ ) : GlanceAppWidgetReceiver() {
+   override val glanceAppWidget: PeekEmittableAppWidget = ExpoWidgetsPeekWidget(widgetName)
+
+   override fun onReceive(context: Context, intent: Intent) {
++    if (intent.action == android.appwidget.AppWidgetManager.ACTION_APPWIDGET_DELETED) {
++      val id = intent.getIntExtra(android.appwidget.AppWidgetManager.EXTRA_APPWIDGET_ID, -1)
++      WidgetsStorage.remove(context, "__expo_widgets_${widgetName}_size_$id")
++    }
+     if (intent.action == WIDGET_INTERACTION_ACTION) {
+       val source = intent.getStringExtra(WIDGET_INTERACTION_SOURCE_EXTRA) ?: return
+       val target = intent.getStringExtra(WIDGET_INTERACTION_TARGET_EXTRA) ?: return
+-      WidgetsInteraction.handle(context.applicationContext, source, target)
++      WidgetsInteraction.handle(context.applicationContext, source, target, intent)
+       return
+     }
+
+diff --git a/ios/Widgets/AppIntent.swift b/ios/Widgets/AppIntent.swift
+index 1730fffee8dd7992c09457e88542cd743be741e1..fc43e095711faa8510ec5f000b203328be60d3f7 100644
+--- a/ios/Widgets/AppIntent.swift
++++ b/ios/Widgets/AppIntent.swift
+@@ -95,7 +95,9 @@ struct WidgetUserInteraction: AppIntent {
+       "timestamp": Int(Date().timeIntervalSince1970 * 1000)
+     ])
+ 
+-    WidgetCenter.shared.reloadTimelines(ofKind: source)
++    // WidgetKit reloads the widget after an interactive intent completes.
++    // Calling reloadTimelines here too caused a duplicate reload and a second
++    // full timeline archive per tap, which made interactions slow/unreliable.
+ 
+     return .result()
+   }
+diff --git a/ios/Widgets/TimelineProvider.swift b/ios/Widgets/TimelineProvider.swift
+index f339d981be36efed718ddd635b9c82195f981880..e1aa48ef11c450ddc3d8c683eacfd515822e6545 100644
+--- a/ios/Widgets/TimelineProvider.swift
++++ b/ios/Widgets/TimelineProvider.swift
+@@ -16,7 +16,9 @@ public struct WidgetsTimelineProvider: TimelineProvider {
+     }
+ 
+     let entries = parseTimeline(identifier: groupIdentifier, name: name, family: context.family)
+-    completion(entries.first ?? WidgetsTimelineEntry(date: Date(), name: name, props: WidgetsLayoutRegistry.initialProps(for: name), entryIndex: nil))
++    let now = Date()
++    let current = entries.last(where: { $0.date <= now }) ?? entries.first
++    completion(current ?? WidgetsTimelineEntry(date: now, name: name, props: WidgetsLayoutRegistry.initialProps(for: name), entryIndex: nil))
+   }
+ 
+   public func getTimeline(
+@@ -30,9 +32,25 @@ public struct WidgetsTimelineProvider: TimelineProvider {
+     }
+ 
+     let entries = parseTimeline(identifier: groupIdentifier, name: name, family: context.family)
++    let now = Date()
++    guard !entries.isEmpty else {
++      completion(Timeline(entries: [
++        WidgetsTimelineEntry(date: now, name: name, props: WidgetsLayoutRegistry.initialProps(for: name), entryIndex: nil)
++      ], policy: .never))
++      return
++    }
+ 
+-    let timeline = Timeline<WidgetsTimelineEntry>(entries: entries, policy: .atEnd)
+-    completion(timeline)
++    // expo-widgets normally hands every stored entry to WidgetKit. Tapping a
++    // button then re-archives the whole timeline, which gets slow and can hit
++    // the extension CPU budget with a long pose timeline. Keep a small rolling
++    // window starting at the current entry; entryIndex still points into the
++    // full stored timeline so interactions update the right entry.
++    let windowSize = 3
++    let startIndex = entries.lastIndex(where: { $0.date <= now }) ?? 0
++    let endIndex = min(startIndex + windowSize, entries.count)
++    let window = Array(entries[startIndex..<endIndex])
++    let policy: TimelineReloadPolicy = endIndex < entries.count ? .atEnd : .never
++    completion(Timeline(entries: window, policy: policy))
+   }
+ 
+   public typealias Entry = WidgetsTimelineEntry
+diff --git a/plugin/build/ios/withWidgetSourceFiles.js b/plugin/build/ios/withWidgetSourceFiles.js
+index a43f48f6ac5697dae18a30e69b76030e1505e0cb..53f3eaca28be7207b168afb614e7933647d0aa1d 100644
+--- a/plugin/build/ios/withWidgetSourceFiles.js
++++ b/plugin/build/ios/withWidgetSourceFiles.js
+@@ -375,13 +375,29 @@ struct ${widget.name}TimelineProvider: AppIntentTimelineProvider {
+ 
+   func snapshot(for configuration: ${widget.name}ConfigurationAppIntent, in context: Context) async -> ${widget.name}TimelineEntry {
+     let entries = parseTimeline(configuration: configuration)
+-    return entries.first ?? ${widget.name}TimelineEntry(date: Date(), name: "${widget.name}", props: WidgetsLayoutRegistry.initialProps(for: "${widget.name}"), entryIndex: nil, configuration: configuration)
++    let now = Date()
++    return entries.last(where: { $0.date <= now }) ?? entries.first ?? ${widget.name}TimelineEntry(date: now, name: "${widget.name}", props: WidgetsLayoutRegistry.initialProps(for: "${widget.name}"), entryIndex: nil, configuration: configuration)
+   }
+ 
+   func timeline(for configuration: ${widget.name}ConfigurationAppIntent, in context: Context) async -> Timeline<${widget.name}TimelineEntry> {
+     let entries = self.parseTimeline(configuration: configuration)
+-    let timeline = Timeline<${widget.name}TimelineEntry>(entries: entries, policy: .atEnd)
+-    return timeline
++    guard !entries.isEmpty else {
++      return Timeline(entries: [
++        ${widget.name}TimelineEntry(date: Date(), name: "${widget.name}", props: WidgetsLayoutRegistry.initialProps(for: "${widget.name}"), entryIndex: nil, configuration: configuration)
++      ], policy: .never)
++    }
++
++    // WidgetKit re-archives the returned entries after every interaction. A
++    // long timeline makes button taps slow and can exceed the extension CPU
++    // budget, so publish a small rolling window around the current entry.
++    // entryIndex still points into the full stored timeline for updates.
++    let now = Date()
++    let windowSize = 3
++    let startIndex = entries.lastIndex(where: { $0.date <= now }) ?? 0
++    let endIndex = min(startIndex + windowSize, entries.count)
++    let window = Array(entries[startIndex..<endIndex])
++    let policy: TimelineReloadPolicy = endIndex < entries.count ? .atEnd : .never
++    return Timeline(entries: window, policy: policy)
+   }
+   
+   func parseTimeline(configuration: ${widget.name}ConfigurationAppIntent) -> [${widget.name}TimelineEntry] {
+diff --git a/plugin/src/ios/withWidgetSourceFiles.ts b/plugin/src/ios/withWidgetSourceFiles.ts
+index 33a8283dda4344993aac2f42828abce2671a37b8..2bf183dcc1549901a67350d86f8cd914789736fb 100644
+--- a/plugin/src/ios/withWidgetSourceFiles.ts
++++ b/plugin/src/ios/withWidgetSourceFiles.ts
+@@ -409,13 +409,29 @@ struct ${widget.name}TimelineProvider: AppIntentTimelineProvider {
+ 
+   func snapshot(for configuration: ${widget.name}ConfigurationAppIntent, in context: Context) async -> ${widget.name}TimelineEntry {
+     let entries = parseTimeline(configuration: configuration)
+-    return entries.first ?? ${widget.name}TimelineEntry(date: Date(), name: "${widget.name}", props: WidgetsLayoutRegistry.initialProps(for: "${widget.name}"), entryIndex: nil, configuration: configuration)
++    let now = Date()
++    return entries.last(where: { $0.date <= now }) ?? entries.first ?? ${widget.name}TimelineEntry(date: now, name: "${widget.name}", props: WidgetsLayoutRegistry.initialProps(for: "${widget.name}"), entryIndex: nil, configuration: configuration)
+   }
+ 
+   func timeline(for configuration: ${widget.name}ConfigurationAppIntent, in context: Context) async -> Timeline<${widget.name}TimelineEntry> {
+     let entries = self.parseTimeline(configuration: configuration)
+-    let timeline = Timeline<${widget.name}TimelineEntry>(entries: entries, policy: .atEnd)
+-    return timeline
++    guard !entries.isEmpty else {
++      return Timeline(entries: [
++        ${widget.name}TimelineEntry(date: Date(), name: "${widget.name}", props: WidgetsLayoutRegistry.initialProps(for: "${widget.name}"), entryIndex: nil, configuration: configuration)
++      ], policy: .never)
++    }
++
++    // WidgetKit re-archives the returned entries after every interaction. A
++    // long timeline makes button taps slow and can exceed the extension CPU
++    // budget, so publish a small rolling window around the current entry.
++    // entryIndex still points into the full stored timeline for updates.
++    let now = Date()
++    let windowSize = 3
++    let startIndex = entries.lastIndex(where: { $0.date <= now }) ?? 0
++    let endIndex = min(startIndex + windowSize, entries.count)
++    let window = Array(entries[startIndex..<endIndex])
++    let policy: TimelineReloadPolicy = endIndex < entries.count ? .atEnd : .never
++    return Timeline(entries: window, policy: policy)
+   }
+   
+   func parseTimeline(configuration: ${widget.name}ConfigurationAppIntent) -> [${widget.name}TimelineEntry] {
